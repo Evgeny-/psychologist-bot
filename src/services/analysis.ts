@@ -9,7 +9,6 @@ import { queries } from '../db/index.js';
 import { sendAudioReply } from './audio-replies.js';
 import { buildSystemPromptWithUserMemory, sanitizeDailyMemorySummary } from './memory-context.js';
 import { buildPatternContextBlock } from './patterns.js';
-import { buildOrbitContextBlock } from './orbits.js';
 import { isOrbitThemeKey } from '../prompts/orbits.js';
 import { findSimilarEpisodes, embedEntryText, computeEntryVector, storeEntryVector } from './similarity.js';
 import { parseJsonResponse, stripJsonBlock } from '../utils/json.js';
@@ -93,9 +92,42 @@ function extractMetrics(parsed: AnalysisResult | null): ExtractedMetrics {
   return result;
 }
 
+/**
+ * Drop a question the reply ends on, unless he asked to be asked.
+ *
+ * 0 of 25 closing questions got an answer in two months, and a reply that ends on one reads
+ * as a questionnaire. The prompt now defaults closing_question to null and forbids ending on a
+ * question; this is the backstop for the habit, which the model keeps even when told. Only the
+ * trailing sentence goes (or the trailing paragraph, when it is nothing but questions), and a
+ * reply that is a single question is left alone rather than emptied.
+ */
+export function stripTrailingQuestion(text: string): string {
+  let out = text.trimEnd();
+  const endsWithQuestion = (s: string) => /\?["»”)]*$/.test(s);
+  for (let i = 0; i < 3 && endsWithQuestion(out); i++) {
+    const paras = out.split(/\n{2,}/);
+    const last = paras[paras.length - 1];
+    const m = last.match(/^([\s\S]*[.!?…»”)])\s+[^.!?…\n]*\?["»”)]*$/);
+    if (m) {
+      paras[paras.length - 1] = m[1];
+    } else if (paras.length > 1) {
+      paras.pop();
+    } else {
+      break;
+    }
+    const next = paras.join('\n\n').trimEnd();
+    if (!next) break;
+    out = next;
+  }
+  return out;
+}
+
 function parseAnalysisResponse(responseText: string): ParsedAnalysisResponse {
   const parsed = parseJsonResponse<AnalysisResult>(responseText);
-  const freeform = extractFreeformAnalysis(responseText, parsed);
+  const rawFreeform = extractFreeformAnalysis(responseText, parsed);
+  const askedFor = typeof parsed?.closing_question === 'string' && parsed.closing_question.trim() !== '';
+  const freeform = askedFor ? rawFreeform : stripTrailingQuestion(rawFreeform);
+  if (freeform !== rawFreeform) logInfo('analysis.trailing_question_stripped', { removed: rawFreeform.slice(freeform.length).trim().slice(0, 200) });
   const metrics = extractMetrics(parsed);
 
   return {
@@ -408,18 +440,14 @@ export async function buildUserPromptWithContext(
   const earlier = queries.getEarlierEntriesForDate(date, entryId);
   const yesterday = getYesterdayDate(date);
   const yesterdayEntries = queries.getEntriesByDateRange(yesterday, yesterday);
-  // ORBIT_CONTEXT=off lets the eval harness rebuild pre-orbit baseline prompts.
-  const orbitContextEnabled = process.env.ORBIT_CONTEXT !== 'off';
 
   const sections: string[] = [];
 
-  if (orbitContextEnabled) {
-    const entryTime = queries.getEntryById(entryId)?.local_time;
-    if (entryTime) {
-      sections.push(config.language === 'ru'
-        ? `[Время записи: ${entryTime}]`
-        : `[Entry time: ${entryTime}]`);
-    }
+  const entryTime = queries.getEntryById(entryId)?.local_time;
+  if (entryTime) {
+    sections.push(config.language === 'ru'
+      ? `[Время записи: ${entryTime}]`
+      : `[Entry time: ${entryTime}]`);
   }
 
   const intentionsBlock = buildYesterdayIntentionsBlock(yesterday);
@@ -435,10 +463,9 @@ export async function buildUserPromptWithContext(
   if (addressBlock) sections.push(addressBlock);
   if (alreadyOfferedBlock) sections.push(alreadyOfferedBlock);
 
-  if (orbitContextEnabled) {
-    const orbitBlock = buildOrbitContextBlock(date, entryId);
-    if (orbitBlock) sections.push(orbitBlock);
-  }
+  // Orbit tags are still recorded per entry (reports and the deep-report use them),
+  // but the per-theme day counter is no longer fed back into the reply: the model
+  // kept naming it ("this theme has held for 37 days") under the wrong plot.
 
   const similarBlock = entryVector
     ? await withTimeout(
@@ -464,8 +491,12 @@ export async function buildUserPromptWithContext(
     const contextParts = earlier.map((e, i) => {
       const entryText = e.transcript || e.raw_text || '';
       let part = `[Earlier entry ${i + 1}]\n${entryText}`;
+      // Labelled as the bot's own wording, so the model does not quote it back
+      // to the user as "you said yourself".
       if (e.analysis_text) {
-        part += `\n\n[Your previous analysis]\n${e.analysis_text}`;
+        part += config.language === 'ru'
+          ? `\n\n[Твой прошлый ответ]\n${e.analysis_text}`
+          : `\n\n[Your previous reply]\n${e.analysis_text}`;
       }
       return part;
     });

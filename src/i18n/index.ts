@@ -20,6 +20,13 @@ export interface Strings {
   chartPanelPositive: string;
   chartPanelNegative: string;
   chartWeekend: string;
+  /** Trend chart titles; {n} = number of periods drawn. */
+  chartTrendWeeklyTitle: string;
+  chartTrendWeeklyCaption: string;
+  chartTrendMonthlyTitle: string;
+  chartTrendMonthlyCaption: string;
+  /** Short month names, January first, for the monthly trend axis. */
+  chartMonthsShort: readonly string[];
   metricsAsk: string;
   streakInfo: string;
   exportEmpty: string;

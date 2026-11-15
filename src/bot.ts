@@ -8,7 +8,7 @@ import { handleThreadReply } from './services/chat.js';
 import { generateTestWeeklyReport, generateTestMonthlyReport, generateMemory } from './services/reports.js';
 import { generateRecentDailyMemory, showRecentDailyMemory } from './services/daily-memory.js';
 import { MEMORY_MAX_LENGTH } from './prompts/memory.js';
-import { todayLocal, nowLocalTime } from './utils/date.js';
+import { todayLocal, nowLocalTime, formatDateLocal } from './utils/date.js';
 import { sendSplitMessages, sendRawHtmlMessages, notifyChannelPostForwarded, postChannelHeader, escapeHtml } from './utils/telegram.js';
 import { ApiBalanceError } from './providers/asr/elevenlabs.js';
 import { ApiBalanceError as LLMBalanceError } from './providers/llm/claude.js';
@@ -259,7 +259,11 @@ async function handleNewEntry(ctx: Context): Promise<void> {
     durationSeconds: duration,
   });
 
-  const today = todayLocal();
+  // The day and time he sent it, not when the bot got round to it. A voice note sent at 23:58
+  // and processed after a restart or behind a long analysis at 00:01 belongs to the evening it
+  // was recorded in — its metrics, its day summary and the after-22:00 state note all hinge on it.
+  const sentAt = new Date(msg.date * 1000);
+  const today = formatDateLocal(sentAt);
   const forwardOrigin = msg.forward_origin;
   const channelPostId = forwardOrigin && 'message_id' in forwardOrigin ? forwardOrigin.message_id : undefined;
 
@@ -270,7 +274,7 @@ async function handleNewEntry(ctx: Context): Promise<void> {
     type: entryType,
     raw_text: text,
     duration_seconds: duration,
-    local_time: nowLocalTime(),
+    local_time: nowLocalTime(sentAt),
   });
   const replyToId = msg.message_thread_id ?? msg.message_id;
   logInfo('bot.new_entry.saved', {

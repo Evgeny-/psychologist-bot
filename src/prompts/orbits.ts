@@ -96,10 +96,6 @@ export function isOrbitThemeKey(key: unknown): key is string {
   return typeof key === 'string' && KEY_SET.has(key);
 }
 
-export function getOrbitTheme(key: string): OrbitTheme | undefined {
-  return ORBIT_THEMES.find((t) => t.key === key);
-}
-
 /** Taxonomy list for the daily system prompt (Part A tagging instructions). */
 export function renderOrbitTaxonomy(language: BotLanguage): string {
   const lang = language === 'ru' ? 'ru' : 'en';

@@ -18,9 +18,9 @@ export function shiftLocalDate(date: string, days: number): string {
   return shifted.toISOString().split('T')[0];
 }
 
-/** Current local time as HH:MM */
-export function nowLocalTime(): string {
-  return new Date().toLocaleTimeString('en-GB', {
+/** Local time as HH:MM — now, or at the given moment. */
+export function nowLocalTime(at: Date = new Date()): string {
+  return at.toLocaleTimeString('en-GB', {
     timeZone: config.timezone,
     hour: '2-digit',
     minute: '2-digit',

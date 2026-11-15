@@ -20,4 +20,4 @@ npx tsx scripts/render-docs-chart.ts
 
 The script disables dotenv loading, opens only an in-memory database and makes no API calls. It uses the repository's existing font and renderer. No diary exports, logs or credentials are used as image inputs.
 
-Source references: `src/services/analysis.ts`, `chat.ts`, `memory-context.ts`, `similarity.ts`, `orbits.ts`, `reports.ts`, `charts.ts`, and `src/bot.ts`.
+Source references: `src/services/analysis.ts`, `chat.ts`, `memory-context.ts`, `similarity.ts`, `reports.ts`, `charts.ts`, and `src/bot.ts`.

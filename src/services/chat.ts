@@ -54,12 +54,23 @@ export async function handleThreadReply(
   if (patternBlock) systemPrompt = `${systemPrompt}\n\n${patternBlock}`;
 
   const history = queries.getThreadMessages(threadId);
-  const messages: ChatMessage[] = history.map((m) => ({
-    role: m.role,
-    content: m.content,
-  }));
-
-  messages.push({ role: 'user', content: userMessage });
+  const messages: ChatMessage[] = [];
+  // A thread under a letter starts with the bot's own text (in compare mode, one per provider).
+  // Chat APIs want a user turn first and alternating roles, so open with a stub that says what
+  // the thread is, and fold consecutive same-role rows into one turn.
+  if (history[0]?.role === 'assistant') {
+    messages.push({
+      role: 'user',
+      content: config.language === 'ru'
+        ? '[Тред под твоим письмом. Ниже — его текст, затем мой ответ на него.]'
+        : '[Thread under your letter. Its text follows, then my reply to it.]',
+    });
+  }
+  for (const m of [...history.map((h) => ({ role: h.role, content: h.content })), { role: 'user' as const, content: userMessage }]) {
+    const last = messages[messages.length - 1];
+    if (last && last.role === m.role) last.content += `\n\n${m.content}`;
+    else messages.push({ ...m });
+  }
 
   queries.insertThreadMessage({
     thread_id: threadId,

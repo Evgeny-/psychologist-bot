@@ -365,7 +365,7 @@ export interface CommentTarget {
 /**
  * Send a short header to the channel, then return where to post the full content as comments.
  * If discussionGroupId is set, waits for the auto-forwarded message and returns the group + thread ID.
- * Falls back to posting directly to the channel on timeout or if no group is configured.
+ * Falls back to the group root on timeout, and to the channel only when no group is configured.
  */
 export const BOT_TAG = '#bot';
 
@@ -382,6 +382,13 @@ export const BOT_TAG = '#bot';
 function withBotTag(html: string): string {
   return html.includes(BOT_TAG) ? html : `${html}\n\n${BOT_TAG}`;
 }
+
+/**
+ * How long to wait for the channel post to come back through the group. Updates are handled one
+ * at a time, so a scheduled letter that lands while a voice note is being transcribed and
+ * analysed (20–60 s) waits behind it; ten seconds lost that race.
+ */
+const FORWARD_WAIT_MS = 90_000;
 
 export async function postChannelHeader(
   api: Api,
@@ -407,7 +414,7 @@ export async function postChannelHeader(
       setTimeout(() => {
         pendingForwards.delete(channelMsg.message_id);
         reject(new Error('Timeout'));
-      }, 10000);
+      }, FORWARD_WAIT_MS);
     });
     logInfo('telegram.channel_header.forwarded', {
       channelId,
@@ -422,7 +429,10 @@ export async function postChannelHeader(
       groupId,
       channelMessageId: channelMsg.message_id,
     });
-    return { chatId: channelId };
+    // The group, not the channel: whatever the caller posts next (chart captions, letter chunks)
+    // is untagged, and in the channel it would be auto-forwarded back and analysed as an entry.
+    // Posted straight into the group it stays a bot message the bot never receives.
+    return { chatId: groupId };
   }
 }
 

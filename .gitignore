@@ -5,3 +5,6 @@ logs/
 .env
 *.db
 .DS_Store
+
+# Personal diary analyses (dumps, summaries, reports) — never commit
+diary-analysis/

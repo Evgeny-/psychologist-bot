@@ -18,8 +18,12 @@ export function initDb(dbPath: string = 'data/cbt-bot.db'): Database.Database {
   const hasReports = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='reports'").get();
   if (hasReports) {
     const tableInfo = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='reports'").get() as { sql: string } | undefined;
-    if (tableInfo?.sql && !tableInfo.sql.includes('test_weekly')) {
-      db.exec(`
+    // Only the original DDL had a CHECK on type. The rebuilt table has none, so this runs once —
+    // it used to test for 'test_weekly', which the rebuilt DDL never contains either, and so
+    // rebuilt the table on every start. All four steps in one transaction: a crash midway used
+    // to leave the letters stranded in _reports_old behind a fresh empty table.
+    if (tableInfo?.sql && /CHECK\s*\(\s*type\s+IN/i.test(tableInfo.sql)) {
+      db.transaction(() => db.exec(`
         ALTER TABLE reports RENAME TO _reports_old;
         CREATE TABLE reports (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -33,7 +37,7 @@ export function initDb(dbPath: string = 'data/cbt-bot.db'): Database.Database {
         );
         INSERT INTO reports SELECT * FROM _reports_old;
         DROP TABLE _reports_old;
-      `);
+      `))();
     }
   }
 

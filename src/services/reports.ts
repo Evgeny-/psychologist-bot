@@ -70,7 +70,9 @@ function buildDaySummaries(start: string, end: string): DaySummary[] {
       }));
     }
 
-    const dayMetrics = metrics.find((m) => m.date === entry.date);
+    // The entry's own row only. Matching by date gave a morning entry the evening's numbers and
+    // dropped the second row on days with two.
+    const dayMetrics = metrics.find((m) => m.entry_id === entry.id);
     let metricsStr: string | null = null;
     if (dayMetrics) {
       const m: string[] = [];
@@ -205,6 +207,17 @@ async function runWithProvider(
   // meta is already HTML — send raw text (not through markdownToHtml) for the meta part
   const body = markdownToHtml(displayText);
   await sendRawHtmlMessages(api, chatId, `${meta}\n\n${body}`, replyToMessageId);
+  // The comment thread under the header is keyed by the header's group message id. Without the
+  // letter stored there, a reply to it reached the model with no idea what it was replying to.
+  if (replyToMessageId) {
+    queries.insertThreadMessage({
+      thread_id: replyToMessageId,
+      role: 'assistant',
+      content: displayText,
+      llm_provider: provider.providerName,
+      llm_model: provider.modelName,
+    });
+  }
   logInfo('report.llm.complete', {
     reportType,
     title,
@@ -257,14 +270,15 @@ const normalizeForMatch = (text: string) =>
  * stays, the claim that these were his words goes.
  */
 export function enforceVerbatimQuotes(text: string, saidInPeriod: string): string {
-  const hay = normalizeForMatch(saidInPeriod);
+  // Padded so a quote has to match whole words: «не сделал по квар» is not in «не сделал по квартире».
+  const hay = ` ${normalizeForMatch(saidInPeriod)} `;
   let dropped = 0;
-  // Each opener pairs with its own closer. Straight quotes are matched as whole spans of any
-  // length so a closing " can never be re-read as the opener of a bogus merged quote; spans
-  // under twelve characters are left alone either way.
-  const out = text.replace(/«([^«»\n]{12,}?)»|“([^“”\n]{12,}?)”|"([^"\n]*?)"/g, (whole, a?: string, b?: string, c?: string) => {
-    const inner = a ?? b ?? c ?? '';
-    if (inner.length < 12 || hay.includes(normalizeForMatch(inner))) return whole;
+  // Each opener pairs with its own closer. Straight quotes and German-style „…“ are matched as
+  // whole spans of any length, so their closer can never be re-read as the opener of a bogus
+  // merged quote (“ closes „ and opens “…”); spans under twelve characters are left alone.
+  const out = text.replace(/«([^«»\n]{12,}?)»|„([^„“\n]*?)“|“([^“”\n]{12,}?)”|"([^"\n]*?)"/g, (whole, a?: string, d?: string, b?: string, c?: string) => {
+    const inner = a ?? d ?? b ?? c ?? '';
+    if (inner.length < 12 || hay.includes(` ${normalizeForMatch(inner)} `)) return whole;
     dropped++;
     return inner;
   });
@@ -320,15 +334,6 @@ function formatWeekAverages(startStr: string, endStr: string, ru: boolean, withP
     ? 'Средние метрики за неделю по его вечерним оценкам (для одного предложения с подписями; числа «неделей раньше» — только отсюда)'
     : 'Average metrics for the week from their evening ratings (for the one labelled sentence; "week before" figures come only from here)';
   return `${label}: ${cells.join('; ')}.`;
-}
-
-/** Lines of the retired report format that must not be read as material: tallies and their headings. */
-function stripLegacyCounters(report: string): string {
-  return report
-    .split('\n')
-    .filter((line) => !/^##\s*(Диф недели|Метрики|Контракты|Слот|Ярлыки|Week diff|Metrics|Contracts|Slot|Labels)/i.test(line))
-    .filter((line) => !/\d\s*→\s*\d|\b\d+ (из|of) \d+\b|^\d+([,.]\d+)?[–-]\d/.test(line))
-    .join('\n');
 }
 
 /**
@@ -397,7 +402,7 @@ function buildWeeklyMechanicsContext(startStr: string, endStr: string): string |
       const label = ru
         ? 'ПРОШЛЫЕ ПИСЬМА — только чтобы не повторять их наблюдения и видеть, что висит; их формат, счётчики и числа не использовать (если то же видно снова — скажи, что это вторая неделя подряд)'
         : 'PREVIOUS LETTERS — only so you do not repeat their observations and can see what is hanging; never reuse their format, counters or numbers (if the same thing shows again, say it is the second week running)';
-      parts.push(`${label}:\n${prev.slice(-2).map((r) => stripLegacyCounters(r.report_text).slice(0, 2600)).join('\n---\n')}`);
+      parts.push(`${label}:\n${prev.slice(-2).map((r) => r.report_text.slice(0, 2600)).join('\n---\n')}`);
     }
   } catch (err) {
     logWarn('report.weekly.previous_reports_failed', { reason: err instanceof Error ? err.message : String(err) });
@@ -470,8 +475,8 @@ export async function runWeeklyReport(
   // Post short header to channel, get comment target for full content
   const target = await postChannelHeader(api, chatId, config.telegram.discussionGroupId, title);
 
-  // Attach a 30-day metrics chart under the header (never blocks the text report)
-  await sendMetricsChart(api, target, endStr);
+  // Attach the 30-day chart and weekly averages under the header (never blocks the text report)
+  await sendMetricsChart(api, target, endStr, 'week');
 
   const providers = config.compareMode ? createAllLLMProviders() : [createLLMProvider()];
 
@@ -636,8 +641,8 @@ export async function runMonthlyReport(
   // Post short header to channel, get comment target for full content
   const target = await postChannelHeader(api, chatId, config.telegram.discussionGroupId, title);
 
-  // Attach a 30-day metrics chart under the header (never blocks the text report)
-  await sendMetricsChart(api, target, endStr);
+  // Attach the 30-day chart and monthly averages under the header (never blocks the text report)
+  await sendMetricsChart(api, target, endStr, 'month');
 
   const providers = config.compareMode ? createAllLLMProviders() : [createLLMProvider()];
 

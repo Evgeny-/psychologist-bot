@@ -302,26 +302,10 @@ export class Queries {
 
   getThreadMessages(threadId: number): ThreadMessageRow[] {
     return this.db.prepare(
-      'SELECT * FROM thread_messages WHERE thread_id = ? ORDER BY created_at ASC'
+      // id, not created_at: created_at has one-second resolution, and an entry and its reply
+      // often land in the same second.
+      'SELECT * FROM thread_messages WHERE thread_id = ? ORDER BY id ASC'
     ).all(threadId) as ThreadMessageRow[];
-  }
-
-  getFirstAssistantMessages(threadIds: number[]): Map<number, string> {
-    if (threadIds.length === 0) return new Map();
-    const placeholders = threadIds.map(() => '?').join(',');
-    const rows = this.db.prepare(`
-      SELECT thread_id, content FROM thread_messages
-      WHERE thread_id IN (${placeholders}) AND role = 'assistant'
-      ORDER BY created_at ASC
-    `).all(...threadIds) as { thread_id: number; content: string }[];
-
-    const map = new Map<number, string>();
-    for (const row of rows) {
-      if (!map.has(row.thread_id)) {
-        map.set(row.thread_id, row.content);
-      }
-    }
-    return map;
   }
 
   getAllThreadMessages(threadIds: number[]): Map<number, ThreadMessageRow[]> {
@@ -384,21 +368,6 @@ export class Queries {
       }
     }
     return streak;
-  }
-
-  /** Total number of entries */
-  getTotalEntries(): number {
-    const row = this.db.prepare('SELECT COUNT(*) as cnt FROM entries').get() as { cnt: number };
-    return row.cnt;
-  }
-
-  /** Average metrics for a date range */
-  getAverageMetrics(start: string, end: string): { avgMood: number | null; avgAnxiety: number | null; avgStress: number | null; avgProductivity: number | null; avgRoutine: number | null; count: number } {
-    const row = this.db.prepare(`
-      SELECT AVG(mood) as avgMood, AVG(anxiety) as avgAnxiety, AVG(stress) as avgStress, AVG(productivity) as avgProductivity, AVG(routine) as avgRoutine, COUNT(*) as count
-      FROM metrics WHERE date >= ? AND date <= ? AND (mood IS NOT NULL OR anxiety IS NOT NULL OR stress IS NOT NULL OR productivity IS NOT NULL OR routine IS NOT NULL)
-    `).get(start, end) as { avgMood: number | null; avgAnxiety: number | null; avgStress: number | null; avgProductivity: number | null; avgRoutine: number | null; count: number };
-    return row;
   }
 
   /** Get all entries with their metrics for CSV export */
@@ -503,11 +472,6 @@ export class Queries {
     return result.lastInsertRowid as number;
   }
 
-  getRecentCredits(limit: number): Array<{ date: string; text: string }> {
-    return this.db.prepare('SELECT date, text FROM credits ORDER BY date DESC, id DESC LIMIT ?')
-      .all(limit) as Array<{ date: string; text: string }>;
-  }
-
   getCreditsByDateRange(start: string, end: string): Array<{ date: string; text: string }> {
     return this.db.prepare('SELECT date, text FROM credits WHERE date BETWEEN ? AND ? ORDER BY date ASC, id ASC')
       .all(start, end) as Array<{ date: string; text: string }>;
@@ -594,34 +558,6 @@ export class Queries {
         AND a.id IN (SELECT MIN(id) FROM analyses GROUP BY entry_id)
       ORDER BY a.created_at ASC
     `).all() as Array<{ id: number; entry_id: number; distortions_json: string; created_at: string }>;
-  }
-
-  /**
-   * Orbit-theme tags with entry dates since a given date (inclusive), one row per
-   * (entry, theme). First-saved analysis per entry — same compare-mode dedup as above.
-   * Feeds the "active orbits" context block: counting repeats deterministically.
-   */
-  getOrbitActivitySince(sinceDate: string, excludeEntryId?: number): Array<{ date: string; theme: string }> {
-    return this.db.prepare(`
-      SELECT e.date as date, je.value as theme
-      FROM analyses a
-      JOIN entries e ON e.id = a.entry_id, json_each(a.orbit_themes_json) je
-      WHERE e.date >= ? AND a.entry_id != ? AND a.orbit_themes_json IS NOT NULL AND a.orbit_themes_json != ''
-        AND a.id IN (SELECT MIN(id) FROM analyses GROUP BY entry_id)
-      ORDER BY e.date ASC
-    `).all(sinceDate, excludeEntryId ?? -1) as Array<{ date: string; theme: string }>;
-  }
-
-  /** Per-user historical notes for orbit themes (seeded manually, may be empty). */
-  getOrbitMetaNotes(): Map<string, string> {
-    const map = new Map<string, string>();
-    try {
-      const rows = this.db.prepare('SELECT theme_key, archive_note FROM orbit_meta').all() as Array<{ theme_key: string; archive_note: string }>;
-      for (const row of rows) {
-        if (row.archive_note?.trim()) map.set(row.theme_key, row.archive_note.trim());
-      }
-    } catch { /* table may not exist in older DBs */ }
-    return map;
   }
 
   /**

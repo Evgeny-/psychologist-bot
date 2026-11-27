@@ -53,6 +53,12 @@ export const config = {
     elevenlabsSpeed: process.env.ELEVENLABS_TTS_SPEED ? Number(process.env.ELEVENLABS_TTS_SPEED) : 1.1,
   },
 
+  // Morning questions for the walk: on unless MORNING_QUESTIONS=off; the cron is in BOT_TIMEZONE.
+  morningQuestions: {
+    enabled: process.env.MORNING_QUESTIONS !== 'off',
+    cron: process.env.MORNING_QUESTIONS_CRON || '30 7 * * *',
+  },
+
   compareMode: process.env.COMPARE_MODE === 'true',
 
   language: (process.env.BOT_LANGUAGE || 'ru') as BotLanguage,

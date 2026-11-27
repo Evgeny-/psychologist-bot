@@ -94,6 +94,28 @@ export interface EntryEmbeddingRow {
   vector: Buffer;
 }
 
+interface MorningQuestionsDbRow {
+  id: number;
+  date: string;
+  theme_id: string;
+  question_ids: string;
+  channel_message_id: number | null;
+  created_at: string;
+}
+
+export interface MorningQuestionsRow extends Omit<MorningQuestionsDbRow, 'question_ids'> {
+  question_ids: string[];
+}
+
+function parseMorningQuestionsRow(row: MorningQuestionsDbRow): MorningQuestionsRow {
+  let ids: string[] = [];
+  try {
+    const parsed = JSON.parse(row.question_ids);
+    if (Array.isArray(parsed)) ids = parsed.filter((x): x is string => typeof x === 'string');
+  } catch { /* a broken row just stops counting towards rotation */ }
+  return { ...row, question_ids: ids };
+}
+
 export class Queries {
   constructor(private db: Database.Database) {}
 
@@ -523,6 +545,35 @@ export class Queries {
       ORDER BY a.id DESC LIMIT ?
     `).all(limit) as Array<{ q: string }>;
     return rows.map((r) => r.q);
+  }
+
+  // --- Morning questions: what was asked, for rotation and for that day's analysis ---
+
+  insertMorningQuestions(row: {
+    date: string;
+    theme_id: string;
+    question_ids: string[];
+    channel_message_id?: number;
+  }): number {
+    const result = this.db.prepare(`
+      INSERT INTO morning_questions (date, theme_id, question_ids, channel_message_id)
+      VALUES (?, ?, ?, ?)
+    `).run(row.date, row.theme_id, JSON.stringify(row.question_ids), row.channel_message_id ?? null);
+    return result.lastInsertRowid as number;
+  }
+
+  /** Every morning set ever sent, oldest first. */
+  getMorningQuestionHistory(): MorningQuestionsRow[] {
+    return (this.db.prepare('SELECT * FROM morning_questions ORDER BY id ASC').all() as MorningQuestionsDbRow[])
+      .map(parseMorningQuestionsRow);
+  }
+
+  /** The latest set sent on a date, if any. */
+  getMorningQuestionsForDate(date: string): MorningQuestionsRow | undefined {
+    const row = this.db.prepare(
+      'SELECT * FROM morning_questions WHERE date = ? ORDER BY id DESC LIMIT 1'
+    ).get(date) as MorningQuestionsDbRow | undefined;
+    return row ? parseMorningQuestionsRow(row) : undefined;
   }
 
   // --- Vetoes: standing instructions about what never to raise again ---

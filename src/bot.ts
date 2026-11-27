@@ -7,6 +7,7 @@ import { analyzeEntry } from './services/analysis.js';
 import { handleThreadReply } from './services/chat.js';
 import { generateTestWeeklyReport, generateTestMonthlyReport, generateMemory } from './services/reports.js';
 import { generateRecentDailyMemory, showRecentDailyMemory } from './services/daily-memory.js';
+import { sendMorningQuestions } from './services/morning-questions.js';
 import { MEMORY_MAX_LENGTH } from './prompts/memory.js';
 import { todayLocal, nowLocalTime, formatDateLocal } from './utils/date.js';
 import { sendSplitMessages, sendRawHtmlMessages, notifyChannelPostForwarded, postChannelHeader, escapeHtml } from './utils/telegram.js';
@@ -32,6 +33,12 @@ export function createBot(): Bot {
     if (text === '/monthly' || text.startsWith('/monthly@')) {
       logInfo('bot.channel_command', { command: '/monthly', chatId, messageId: ctx.channelPost.message_id });
       generateTestMonthlyReport(ctx.api, chatId).catch(err => logError('bot.command.monthly_failed', err, { chatId }));
+      return;
+    }
+
+    if (text === '/questions' || text.startsWith('/questions@')) {
+      logInfo('bot.channel_command', { command: '/questions', chatId, messageId: ctx.channelPost.message_id });
+      sendMorningQuestions(ctx.api, chatId, { force: true }).catch(err => logError('bot.command.questions_failed', err, { chatId }));
       return;
     }
 

@@ -9,6 +9,7 @@ import { queries } from '../db/index.js';
 import { sendAudioReply } from './audio-replies.js';
 import { buildSystemPromptWithUserMemory, sanitizeDailyMemorySummary } from './memory-context.js';
 import { buildPatternContextBlock } from './patterns.js';
+import { buildMorningQuestionsBlock } from './morning-questions.js';
 import { isOrbitThemeKey } from '../prompts/orbits.js';
 import { findSimilarEpisodes, embedEntryText, computeEntryVector, storeEntryVector } from './similarity.js';
 import { parseJsonResponse, stripJsonBlock } from '../utils/json.js';
@@ -443,12 +444,18 @@ export async function buildUserPromptWithContext(
 
   const sections: string[] = [];
 
-  const entryTime = queries.getEntryById(entryId)?.local_time;
+  const entryRow = queries.getEntryById(entryId);
+  const entryTime = entryRow?.local_time;
   if (entryTime) {
     sections.push(config.language === 'ru'
       ? `[Время записи: ${entryTime}]`
       : `[Entry time: ${entryTime}]`);
   }
+
+  // He answers the morning questions with an ordinary entry and does not say which question
+  // he is answering, so the analysis has to be told what was asked.
+  const morningBlock = buildMorningQuestionsBlock(date, entryRow?.created_at);
+  if (morningBlock) sections.push(morningBlock);
 
   const intentionsBlock = buildYesterdayIntentionsBlock(yesterday);
   if (intentionsBlock) sections.push(intentionsBlock);

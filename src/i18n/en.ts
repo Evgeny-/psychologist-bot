@@ -7,6 +7,8 @@ export const en = {
   errorApiBalance: '⚠️ LLM provider error (balance, quota, or model access). Analysis not generated — see logs for details.',
   errorApiGeneric: '⚠️ API error ({provider}): {message}',
   reminderEveningPending: "You wrote this morning, but the day isn't closed out yet. Metrics and the day's wrap-up come in the evening.",
+  morningQuestionsHeader: '🌅 Morning questions · {theme}',
+  morningQuestionsFooter: 'Something to think about on your walk. If you want to answer, just make an ordinary entry.',
   reminderDay1: 'Hey! No entry today yet. How was your day?',
   reminderDay2plus: "It's been {days} days without entries. Even a short message is better than nothing.",
   weeklyReportTitle: 'Weekly Report ({start} — {end})',

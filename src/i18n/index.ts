@@ -11,6 +11,9 @@ export interface Strings {
   errorApiBalance: string;
   errorApiGeneric: string;
   reminderEveningPending: string;
+  /** Morning questions post; {theme} = theme title. */
+  morningQuestionsHeader: string;
+  morningQuestionsFooter: string;
   reminderDay1: string;
   reminderDay2plus: string;
   weeklyReportTitle: string;

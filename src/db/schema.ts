@@ -308,6 +308,18 @@ export function initDb(dbPath: string = 'data/cbt-bot.db'): Database.Database {
       created_at TEXT DEFAULT (datetime('now'))
     );
 
+    -- Morning questions: three on one theme, posted at 07:30 for the morning walk. He answers
+    -- with an ordinary entry, so the row is how that day's analysis knows what he is answering;
+    -- question_ids (a JSON array) drives the rotation, every question once before any repeats.
+    CREATE TABLE IF NOT EXISTS morning_questions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      date TEXT NOT NULL,
+      theme_id TEXT NOT NULL,
+      question_ids TEXT NOT NULL,
+      channel_message_id INTEGER,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+
     CREATE INDEX IF NOT EXISTS idx_entries_date ON entries(date);
     CREATE INDEX IF NOT EXISTS idx_metrics_date ON metrics(date);
     CREATE INDEX IF NOT EXISTS idx_reports_period ON reports(type, period_start);
@@ -320,6 +332,7 @@ export function initDb(dbPath: string = 'data/cbt-bot.db'): Database.Database {
     CREATE INDEX IF NOT EXISTS idx_labels_date ON labels(date);
     CREATE INDEX IF NOT EXISTS idx_credits_date ON credits(date);
     CREATE INDEX IF NOT EXISTS idx_morning_credits_verdict ON morning_credits(verdict);
+    CREATE INDEX IF NOT EXISTS idx_morning_questions_date ON morning_questions(date);
   `);
 
   // Guard against double-counting: at most one experiment event per (experiment, entry).

@@ -40,6 +40,7 @@ Type these in the **channel** (not the discussion group):
 | `/veto <text>` | Add one; `/veto -3` removes it by number |
 | `/export` | Download all entries as CSV |
 | `/memory` | Show long-term memory |
+| `/questions` | Post the next set of morning questions now (they also arrive daily at 07:30) |
 | `/recentmemory` | Show short-term daily memory |
 | `/generatememory` | Regenerate long-term memory |
 | `/generaterecentmemory` | Regenerate short-term memory for the last 10 days |

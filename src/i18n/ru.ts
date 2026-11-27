@@ -7,6 +7,8 @@ export const ru = {
   errorApiBalance: '⚠️ Ошибка LLM-провайдера (баланс, квота или доступ к модели). Анализ не сгенерирован — детали в логах.',
   errorApiGeneric: '⚠️ Ошибка API ({provider}): {message}',
   reminderEveningPending: 'Утром запись была, а день ещё не закрыт. Метрики и итог дня — вечером.',
+  morningQuestionsHeader: '🌅 Вопросы на утро · {theme}',
+  morningQuestionsFooter: 'Подумай на прогулке. Захочешь ответить — просто обычной записью.',
   reminderDay1: 'Привет! Сегодня ещё нет записи. Как прошёл день?',
   reminderDay2plus: 'Уже {days} дней без записей. Даже короткое сообщение — лучше, чем ничего.',
   weeklyReportTitle: 'Недельный отчёт ({start} — {end})',

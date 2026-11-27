@@ -6,6 +6,7 @@ import { t } from '../i18n/index.js';
 import { todayLocal } from '../utils/date.js';
 import { generateWeeklyReport, generateMonthlyReport } from './reports.js';
 import { consolidateDailyMemoryForDate } from './daily-memory.js';
+import { sendMorningQuestions, MORNING_QUESTION_COUNT } from './morning-questions.js';
 import { logError, logInfo } from '../utils/logger.js';
 
 function daysSinceLastEntry(): number {
@@ -27,6 +28,7 @@ export function startScheduler(api: Api): void {
   // it still announced the morning at 08:00 for a release that had already moved it to 07:15,
   // and the log is exactly where you look to check when something fires.
   const SCHEDULE = {
+    morningQuestions: config.morningQuestions.cron,
     reminder: '30 20 * * *',
     consolidation: '55 23 * * *',
     weekly: '0 10 * * 1',
@@ -88,9 +90,18 @@ export function startScheduler(api: Api): void {
   }, cronOptions);
 
   if (channelId) {
-    // No morning job. Three morning formats were tried — a task for the day, a credit for
-    // yesterday, a label to confirm — and none got a word back; the credit now lives in the
-    // weekly letter, which he reads.
+    // Morning questions. Three earlier morning formats — a task for the day, a credit for
+    // yesterday, a label to confirm — got no word back and were retired. This one he asked for:
+    // questions about life to think over on the morning walk, answered by an ordinary entry.
+    if (config.morningQuestions.enabled) {
+      cron.schedule(SCHEDULE.morningQuestions, async () => {
+        try {
+          await sendMorningQuestions(api, channelId);
+        } catch (err) {
+          logError('scheduler.morning_questions.failed', err, { channelId });
+        }
+      }, cronOptions);
+    }
 
     // Weekly report: Monday at 10:00 → channel
     cron.schedule(SCHEDULE.weekly, async () => {
@@ -118,5 +129,7 @@ export function startScheduler(api: Api): void {
     reminderChatId,
     channelId,
     ...SCHEDULE,
+    morningQuestionsEnabled: config.morningQuestions.enabled,
+    morningQuestionBank: MORNING_QUESTION_COUNT,
   });
 }

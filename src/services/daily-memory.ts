@@ -13,6 +13,7 @@ import { shiftLocalDate, todayLocal } from '../utils/date.js';
 import { parseJsonResponse } from '../utils/json.js';
 import { logError, logInfo, logWarn } from '../utils/logger.js';
 import { sanitizeDailyMemorySummary } from './memory-context.js';
+import { findTheme } from '../prompts/morning-questions.js';
 
 interface DailyMemorySummaryEnvelope {
   summary?: string;
@@ -123,6 +124,15 @@ function buildDailyMemorySourceContext(date: string): { context: string; sourceE
   const messagesByThread = queries.getAllThreadMessages([...new Set(threadIds)]);
 
   const parts: string[] = [`Date: ${date}`];
+  // He answers the morning questions with ordinary entries, so the summary needs to know what was asked.
+  const morning = queries.getMorningQuestionsForDate(date);
+  const morningTheme = morning ? findTheme(morning.theme_id) : undefined;
+  if (morning && morningTheme) {
+    const asked = morning.question_ids
+      .map((id) => morningTheme.questions.find((q) => q.id === id)?.text[config.language])
+      .filter(Boolean);
+    if (asked.length) parts.push(`Morning questions sent today (theme: ${morningTheme.title[config.language]}):\n${asked.map((q, i) => `${i + 1}. ${q}`).join('\n')}`);
+  }
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
     const entryParts = [`[Entry ${i + 1}${entry.local_time ? ` at ${entry.local_time}` : ''}]`];

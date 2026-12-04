@@ -4,26 +4,28 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Journal</title>
-  <link rel="icon" href="./logo.svg" type="image/svg+xml">
+  <link rel="icon" href="./logo.png" type="image/png">
   <link rel="stylesheet" href="./journal.css">
+  <link rel="stylesheet" href="./controls.css">
   <script type="module" src="./app.js"></script>
 </head>
 <body>
   <div class="shell">
     <header class="rail">
-      <a class="brand" href="#archive"><img class="logo" src="./logo.svg" alt="" width="38" height="38">Journal</a>
-      <nav class="segmented main-nav" aria-label="Journal">
-        <a href="#archive" data-route="archive">Archive</a>
-        <a href="#trends" data-route="trends">Trends</a>
-        <a href="#summaries" data-route="summaries">Summaries</a>
-        <a href="#memory" data-route="memory">Memory</a>
+      <a class="brand" href="#archive"><img class="logo" src="./logo.png" alt="" width="38" height="38"><span data-i18n="Journal">Journal</span></a>
+      <nav class="segmented main-nav" aria-label="Journal" data-i18n-label="Journal">
+        <a href="#archive" data-route="archive" data-i18n="Archive">Archive</a>
+        <a href="#trends" data-route="trends" data-i18n="Trends">Trends</a>
+        <a href="#summaries" data-route="summaries" data-i18n="Summaries">Summaries</a>
+        <a href="#memory" data-route="memory" data-i18n="Memory">Memory</a>
       </nav>
       <div class="header-actions">
+        <div id="language-slot"></div>
         <button id="theme" class="icon-button" type="button" aria-label="Switch to dark appearance"></button>
-        <form action="./auth/logout" method="post"><button class="quiet-button signout" type="submit">Sign out</button></form>
+        <form action="./auth/logout" method="post"><button class="quiet-button signout" type="submit" data-i18n="Sign out">Sign out</button></form>
       </div>
     </header>
-    <main class="content" id="view"><p class="status-text" role="status">Opening journal…</p></main>
+    <main class="content" id="view"><p class="status-text" role="status" data-i18n="Opening journal…">Opening journal…</p></main>
   </div>
 </body>
 </html>

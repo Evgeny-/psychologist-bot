@@ -1,13 +1,15 @@
-import { api, applyTheme, bindTabs, dateFrom, dateSpan, enter, escape, fmt, formatted, head,
-  icon, isoFrom, plain, select, tabs, timeStamp, updateIndicator } from './ui.js';
+import { api, dateFrom, dateSpan, enter, escape, fmt, formatted, head, isoFrom, plain, timeStamp } from './ui.js';
+import { currentLanguage, count as formatCount, setLanguage, t } from './i18n.js';
+import { bindLanguage, bindTabs, bindTheme, icon, navigationLink, select, tabs, updateIndicator } from './controls.js';
 import { renderTrends } from './trends.js';
 
 const view = document.querySelector('#view');
 const nav = document.querySelector('.main-nav');
 const mobile = matchMedia('(max-width: 760px)');
-const sources = [['all','All entries'],['live','Telegram'],['archive','Imported']];
-const kinds = [['daily','Daily'],['weekly','Weekly'],['monthly','Monthly']];
+const sources = [['all','All sources'],['live','Telegram'],['archive','Imported']];
+const kinds = [['daily','Daily summaries tab'],['weekly','Weekly summaries tab'],['monthly','Monthly summaries tab']];
 const dateOnly = { day:'numeric', month:'short' };
+const localized = options => options.map(([key,label]) => [key,t(label)]);
 const metricNames = { mood:'Mood', productivity:'Productivity', routine:'Routine', anxiety:'Anxiety', stress:'Stress' };
 const archive = { source:'all', from:'', to:'', query:'', selected:null, mobileReader:false, listScroll:0 };
 let overview;
@@ -16,19 +18,11 @@ let activeChartCleanup;
 let summaryKind = 'daily';
 
 function status(message, role = 'status') {
-  return `<p class="status-text" role="${role}">${escape(message)}</p>`;
+  return `<p class="status-text" role="${role}">${escape(t(message))}</p>`;
 }
 
 function errorPanel(error, retry = false) {
-  return `<div class="status-panel">${status(error.message, 'alert')}${retry ? '<button class="quiet-button" data-retry>Try again</button>' : ''}</div>`;
-}
-
-function showThemeButton() {
-  const button = document.querySelector('#theme');
-  const dark = document.documentElement.dataset.theme === 'dark';
-  button.innerHTML = icon(dark ? 'sun' : 'moon');
-  button.setAttribute('aria-label', dark ? 'Switch to light appearance' : 'Switch to dark appearance');
-  button.title = button.getAttribute('aria-label');
+  return `<div class="status-panel">${status(error.message, 'alert')}${retry ? `<button class="quiet-button" data-retry>${t('Try again')}</button>` : ''}</div>`;
 }
 
 function route() {
@@ -49,7 +43,7 @@ function archiveTitle() {
   const { count, first, last } = overview.archive;
   const years = first && last ? [first.slice(0, 4), last.slice(0, 4)] : [];
   const yearsLabel = years.length ? ' · ' + (years[0] === years[1] ? years[0] : years.join('–')) : '';
-  return count.toLocaleString('en-GB') + (count === 1 ? ' entry' : ' entries') + yearsLabel;
+  return formatCount('entries', count) + yearsLabel;
 }
 
 function calendarMarkup(rows, year) {
@@ -70,13 +64,13 @@ function calendarMarkup(rows, year) {
     return `<span class="month" style="grid-column:${col};grid-row:1">${fmt(isoFrom(date), { month:'short' })}</span>`;
   }).join('');
   const weekdays = ['Mon','','Wed','','Fri','',''].map((day, i) =>
-    `<span class="day-label" style="grid-column:1;grid-row:${i + 2}">${day}</span>`).join('');
+    `<span class="day-label" style="grid-column:1;grid-row:${i + 2}">${day ? t(day) : ''}</span>`).join('');
   const cells = Array.from({ length:weeks * 7 }, (_, i) => {
     const iso = isoFrom(new Date(start.getTime() + i * 86_400_000));
     const grid = `grid-column:${Math.floor(i / 7) + 2};grid-row:${i % 7 + 2}`;
     if (iso < isoFrom(first) || iso > isoFrom(end) || iso > today) return `<span class="cell blank" style="${grid}"></span>`;
     const count = counts.get(iso) || 0;
-    const label = `${fmt(iso)} · ${count} ${count === 1 ? 'entry' : 'entries'}`;
+    const label = `${fmt(iso)} · ${formatCount('entries', count)}`;
     const selected = iso === archive.from && iso === archive.to;
     return `<button class="cell" style="${grid}" data-date="${iso}" data-level="${Math.min(3, count)}"
       aria-label="${label}" title="${label}" aria-pressed="${selected}" tabindex="${iso === active ? 0 : -1}"></button>`;
@@ -86,14 +80,14 @@ function calendarMarkup(rows, year) {
   const years = Array.from({ length:recent - oldest + 1 }, (_, index) => recent - index);
   return `<section class="activity" aria-labelledby="activity-title">
     <div class="section-head activity-heading">
-      <div><h2 id="activity-title">Entry activity</h2><p class="subtitle">${counts.size} ${counts.size === 1 ? 'day' : 'days'} with entries in ${year}</p></div>
+      <div><h2 id="activity-title">${t('Entry activity')}</h2><p class="subtitle">${t('{count} with entries in {year}', { count:formatCount('days', counts.size), year })}</p></div>
       <div class="filter-bar calendar-tools">
-        <label class="jump"><span>Jump to date</span><input type="date" id="jump" min="${firstDate || today}" max="${today}" value="${archive.from === archive.to ? archive.from : ''}" aria-label="Jump to date"></label>
-        ${select('year','Activity year',years.map(item => [item, item]),year)}
+        <label class="jump"><span>${t('Jump to date')}</span><input type="date" id="jump" min="${firstDate || today}" max="${today}" value="${archive.from === archive.to ? archive.from : ''}" aria-label="${t('Jump to date')}"></label>
+        ${select('year',t('Activity year'),years.map(item => [item, item]),year)}
       </div>
     </div>
-    <div class="calendar-scroll"><div class="calendar" role="group" aria-label="Activity by day. Use arrow keys to browse dates." style="--weeks:${weeks}">${months}${weekdays}${cells}</div></div>
-    <div class="activity-foot"><span>Select a day to see its entries</span><div class="legend" aria-label="From no entries to three or more"><span>Fewer</span><span class="cell"></span><span class="cell" data-level="1"></span><span class="cell" data-level="2"></span><span class="cell" data-level="3"></span><span>More</span></div></div>
+    <div class="calendar-scroll"><div class="calendar" role="group" aria-label="${t('Activity by day. Use arrow keys to browse dates.')}" style="--weeks:${weeks}">${months}${weekdays}${cells}</div></div>
+    <div class="activity-foot"><span>${t('Select a day to see its entries')}</span><div class="legend" aria-label="${t('From no entries to three or more')}"><span>${t('Fewer')}</span><span class="cell"></span><span class="cell" data-level="1"></span><span class="cell" data-level="2"></span><span class="cell" data-level="3"></span><span>${t('More')}</span></div></div>
   </section>`;
 }
 
@@ -126,9 +120,9 @@ function entryRow(item, query = '') {
   const date = fmt(item.date, item.date.startsWith(overview.today.slice(0, 4)) ? dateOnly : undefined);
   const section = item.passage === 'reflection' ? 'reflection' : 'transcript';
   return `<button type="button" class="entry" data-entry="${item.id}" data-section="${section}" aria-current="${archive.selected === item.id}">
-    <span class="meta"><time datetime="${item.date}">${date}</time><span class="entry-type">${icon(type === 'Voice' ? 'voice' : 'text')}${type}${time}</span></span>
-    <span class="entry-excerpt">${highlight(excerpt, query)}</span>
-    ${section === 'reflection' ? '<span class="match-source">Reflection</span>' : ''}
+    <span class="meta"><time datetime="${item.date}">${date}</time><span class="entry-type">${icon(type === 'Voice' ? 'voice' : 'text')}${t(type)}${time}</span></span>
+    <span class="entry-excerpt">${highlight(item.excerpt ? excerpt : t(excerpt), query)}</span>
+    ${section === 'reflection' ? `<span class="match-source">${t('Reflection')}</span>` : ''}
   </button>`;
 }
 
@@ -143,39 +137,39 @@ function readerMarkup(entry) {
   const duration = entry.duration == null ? '' : `${Math.floor(entry.duration / 60)}:${String(entry.duration % 60).padStart(2, '0')}`;
   const reflection = entry.reflections.length ? `
     <section class="entry-section" aria-labelledby="reflection">
-      <h3 id="reflection" tabindex="-1">${entry.reflections.length === 1 ? 'Reflection' : 'Reflections'}</h3>
+      <h3 id="reflection" tabindex="-1">${t(entry.reflections.length === 1 ? 'Reflection' : 'Reflections')}</h3>
       ${entry.reflections.map(item => `<div class="reflection">${modelName(item) ? `<p class="meta">${modelName(item)}</p>` : ''}${formatted(item.text)}</div>`).join('')}
     </section>` : '';
   const conversation = entry.conversation.length ? `
     <section class="entry-section" aria-labelledby="conversation-title">
-      <h3 id="conversation-title">Conversation</h3>
+      <h3 id="conversation-title">${t('Conversation')}</h3>
       <div class="conversation">${entry.conversation.map(item => `<div class="message ${item.role === 'user' ? 'message-you' : 'message-bot'}">
-        <p class="message-meta"><strong>${item.role === 'user' ? 'You' : 'Journal bot'}</strong>
+        <p class="message-meta"><strong>${t(item.role === 'user' ? 'You' : 'Journal bot')}</strong>
           <span>${escape(timeStamp(item.createdAt))}</span></p>${item.role === 'user' ? plain(item.text) : formatted(item.text)}
       </div>`).join('')}</div>
     </section>` : '';
   const samples = entry.metrics.flatMap(values => Object.entries(values).filter(([, value]) => value != null));
-  const scores = samples.length ? `<section class="entry-section"><h3>Scores</h3><dl class="entry-scores">
-    ${samples.map(([key, value]) => `<div><dt>${metricNames[key]}</dt><dd>${value}<span> / 10</span></dd></div>`).join('')}
+  const scores = samples.length ? `<section class="entry-section"><h3>${t('Scores')}</h3><dl class="entry-scores">
+    ${samples.map(([key, value]) => `<div><dt>${t(metricNames[key])}</dt><dd>${value}<span> / 10</span></dd></div>`).join('')}
   </dl></section>` : '';
   const followUps = entry.conversation.filter(item => item.role === 'user');
   const technical = entry.text ? `<details class="entry-section technical" data-model-entry="${entry.id}">
-    <summary>Model details</summary>
-    <p class="subtitle">Rebuilt using the current prompt rules and saved context. The response is from the original entry or conversation.</p>
-    ${followUps.length ? `<div class="filter-bar model-filter"><label for="model-turn">Request</label>
-      ${select('model-turn', 'Request', [['entry', 'Entry reflection'], ...followUps.map(item => [item.id, 'Reply · ' + timeStamp(item.createdAt)])], 'entry')}
+    <summary>${t('Model details')}</summary>
+    <p class="subtitle">${t('Rebuilt using the current prompt rules and saved context. The response is from the original entry or conversation.')}</p>
+    ${followUps.length ? `<div class="filter-bar model-filter"><label for="model-turn-button">${t('Request')}</label>
+      ${select('model-turn', t('Request'), [['entry', t('Entry reflection')], ...followUps.map(item => [item.id, t('Reply') + ' · ' + timeStamp(item.createdAt)])], 'entry')}
     </div>` : ''}
     <div class="request-body"></div>
   </details>` : '';
   return `<article class="reader" aria-labelledby="entry-title">
     <header class="reader-head">
-      <button class="mobile-back quiet-button" type="button" data-reader-back>${icon('back')} Entries</button>
-      <p class="meta"><span class="type-tile">${icon(type === 'Voice' ? 'voice' : 'text')}</span> ${type}
+      <button class="mobile-back quiet-button" type="button" data-reader-back>${icon('back')} ${t('Entries')}</button>
+      <p class="meta"><span class="type-tile">${icon(type === 'Voice' ? 'voice' : 'text')}</span> ${t(type)}
         ${entry.time ? `<span>${escape(entry.time)}</span>` : ''}${duration ? `<span>${duration}</span>` : ''}</p>
       <h2 id="entry-title" tabindex="-1">${date}</h2>
     </header>
     <section class="entry-section first-section" aria-labelledby="transcript">
-      <h3 id="transcript" tabindex="-1">${label}</h3>
+      <h3 id="transcript" tabindex="-1">${t(label)}</h3>
       ${entry.text ? plain(entry.text) : status(type === 'Voice' ? 'Transcript unavailable.' : 'Text unavailable.')}
     </section>
     ${reflection}${conversation}${scores}${technical}
@@ -185,16 +179,16 @@ function readerMarkup(entry) {
 async function renderArchive(region) {
   archive.year ??= Number((overview.archive.last || overview.today).slice(0, 4));
   const body = document.createElement('section');
-  body.innerHTML = head('Archive', archiveTitle()) + `
+  body.innerHTML = head(t('Archive'), archiveTitle()) + `
     <form class="search" id="archive-search">
-      ${icon('search')}<input type="search" name="query" maxlength="280" aria-label="Search entries"
-        value="${escape(archive.query)}" placeholder="Search transcripts and reflections…" autocomplete="off">
-      <button class="primary" type="submit">Search</button>
+      ${icon('search')}<input type="search" name="query" maxlength="280" aria-label="${t('Search entries')}"
+        value="${escape(archive.query)}" placeholder="${t('Search transcripts and reflections…')}" autocomplete="off">
+      <button class="primary" type="submit">${t('Search')}</button>
     </form>
     <div class="results-note" aria-live="polite"></div>
     <div id="archive-context"></div>
     <div class="workspace archive-workspace">
-      <div class="timeline" aria-label="Archive entries"></div>
+      <div class="timeline" aria-label="${t('Archive entries')}"></div>
       <div class="reader-slot"></div>
     </div>`;
   region.replaceChildren(body);
@@ -216,17 +210,17 @@ async function renderArchive(region) {
   function updateNotes(message) {
     if (message !== undefined) currentNote = message;
     const date = dateSelection();
-    note.innerHTML = (archive.query ? `<span>${escape(currentNote)}</span><button type="button" data-clear-search>Clear search</button>` : '') +
-      (date ? `<span class="filter-chip">${date}<button type="button" data-clear-date aria-label="Remove date filter">×</button></span>` : '');
+    note.innerHTML = (archive.query ? `<span>${escape(t(currentNote))}</span><button type="button" data-clear-search>${t('Clear search')}</button>` : '') +
+      (date ? `<span class="filter-chip">${date}<button type="button" data-clear-date aria-label="${t('Remove date filter')}">×</button></span>` : '');
     note.hidden = !archive.query && !date;
   }
 
   function showRelated() {
     context.innerHTML = `<div class="related-action">
       <button class="quiet-button" type="button" data-related ${relatedLoading ? 'disabled' : ''}>
-        ${relatedLoading ? 'Finding related entries…' : relatedRows ? 'Hide related entries' : 'Find related entries'}
+        ${t(relatedLoading ? 'Finding related entries…' : relatedRows ? 'Hide related entries' : 'Find related entries')}
       </button>
-      <p>Related search sends the phrase you entered to OpenAI.</p>
+      <p>${t('Related search sends the phrase you entered to OpenAI.')}</p>
     </div>${relatedError ? status(relatedError, 'alert') : ''}`;
   }
 
@@ -252,12 +246,12 @@ async function renderArchive(region) {
 
   function renderList() {
     const hasRows = page.rows.length > 0;
-    list.innerHTML = `<div class="timeline-head"><h2>${archive.query ? 'Search results' : 'Entries'}</h2>
-      ${select('source', 'Entry source', sources, archive.source)}</div>
+    list.innerHTML = `<div class="timeline-head"><h2>${t(archive.query ? 'Search results' : 'Entries')}</h2>
+      ${select('source', t('Entry source'), localized(sources), archive.source, true)}</div>
       <div class="entry-list">${hasRows ? page.rows.map(item => entryRow(item, archive.query)).join('') :
         status(archive.query ? 'No text matches.' : 'No entries match this view.')}
-      ${page.next !== null ? `<button class="more" type="button" data-older>${archive.query ? 'More matches' : 'Load older entries'}</button>` : ''}
-      ${relatedRows ? `<h3 class="group-label">Related entries</h3>${relatedRows.length ? relatedRows.map(item => entryRow(item)).join('') :
+      ${page.next !== null ? `<button class="more" type="button" data-older>${t(archive.query ? 'More matches' : 'Load older entries')}</button>` : ''}
+      ${relatedRows ? `<h3 class="group-label">${t('Related entries')}</h3>${relatedRows.length ? relatedRows.map(item => entryRow(item)).join('') :
         status('No additional related entries.')}` : ''}</div>`;
   }
 
@@ -329,7 +323,9 @@ async function renderArchive(region) {
       }
       if (query) {
         const total = result.total;
-        updateNotes(total ? `${total} ${total === 1 ? 'match' : 'matches'} for “${query}”` : `No text matches for “${query}”`);
+        updateNotes(total
+          ? t('{count} for “{query}”', { count:formatCount('matches',total), query })
+          : t('No text matches for “{query}”', { query }));
       }
       renderList();
       if (more) {
@@ -462,13 +458,13 @@ async function renderArchive(region) {
       const result = await api(`entries/${details.dataset.modelEntry}/model-context${reply === 'entry' ? '' : '?reply=' + reply}`);
       if (details.dataset.sequence !== String(token) || !details.isConnected) return;
       const codeBlock = text => `<pre tabindex="0">${escape(text)}</pre>`;
-      target.innerHTML = `<section class="model-block"><h3>System prompt</h3>${codeBlock(result.systemPrompt)}</section>
-        <section class="model-block"><h3>Reconstructed messages</h3>
-          ${result.messages.map(message => `<div class="model-message"><p class="meta">${message.role === 'user' ? 'User' : 'Assistant'}</p>${codeBlock(message.content)}</div>`).join('')}
+      target.innerHTML = `<section class="model-block"><h3>${t('System prompt')}</h3>${codeBlock(result.systemPrompt)}</section>
+        <section class="model-block"><h3>${t('Reconstructed messages')}</h3>
+          ${result.messages.map(message => `<div class="model-message"><p class="meta">${t(message.role === 'user' ? 'User' : 'Assistant')}</p>${codeBlock(message.content)}</div>`).join('')}
         </section>
-        <section class="model-block"><h3>Saved response</h3>
+        <section class="model-block"><h3>${t('Saved response')}</h3>
           ${result.responses.length ? result.responses.map(item => `<div class="reflection"><p class="meta">${modelName(item)}</p>${formatted(item.text)}</div>`).join('') :
-          '<p class="subtitle">There is no saved response for this request.</p>'}
+          `<p class="subtitle">${t('There is no saved response for this request.')}</p>`}
         </section>`;
     } catch (error) {
       if (details.dataset.sequence === String(token)) {
@@ -497,8 +493,8 @@ async function renderArchive(region) {
 }
 
 async function renderSummaries(region) {
-  region.innerHTML = head('Summaries', 'Saved daily recaps and longer reflections from the bot') +
-    tabs('summary-period', 'Summary period', kinds, summaryKind, 'summary-panel') +
+  region.innerHTML = head(t('Summaries'), t('Saved daily recaps and longer reflections from the bot')) +
+    tabs('summary-period', t('Summary period'), localized(kinds), summaryKind, 'summary-panel') +
     `<div id="summary-panel" role="tabpanel" aria-labelledby="summary-period-${summaryKind}"></div>`;
   const panel = region.querySelector('#summary-panel');
   let sequence = 0;
@@ -518,9 +514,9 @@ async function renderSummaries(region) {
     try {
       const summary = await api(`summaries/${kind}/${id}`);
       if (version !== detailSequence || !content.isConnected) return;
-      content.innerHTML = `<article class="text-panel"><p class="meta">${dateSpan(summary.start, summary.end)}${summary.type?.startsWith('test_') ? ' · On demand' : ''}</p>
-        <h2 tabindex="-1">${{ daily:'Daily recap', weekly:'Weekly reflection', monthly:'Monthly reflection' }[kind]}</h2>${formatted(summary.text)}
-        <a class="quiet-button period-link" href="#archive" data-from="${summary.start}" data-to="${summary.end}">View entries for this period</a>
+      content.innerHTML = `<article class="text-panel"><p class="meta">${dateSpan(summary.start, summary.end)}${summary.type?.startsWith('test_') ? ' · ' + t('On demand') : ''}</p>
+        <h2 tabindex="-1">${t({ daily:'Daily recap', weekly:'Weekly reflection', monthly:'Monthly reflection' }[kind])}</h2>${formatted(summary.text)}
+        ${navigationLink('#archive',t('Open this period in Archive'),`data-from="${summary.start}" data-to="${summary.end}"`)}
       </article>`;
       enter(content.firstElementChild);
       if (user && mobile.matches) {
@@ -546,7 +542,7 @@ async function renderSummaries(region) {
         return;
       }
       const listMarkup = rows.map(row => `<button type="button" class="entry" data-summary="${row.id}" aria-current="${String(row.id) === selected}">
-        <time class="meta" datetime="${row.start}">${dateSpan(row.start, row.end)}${row.type?.startsWith('test_') ? ' · On demand' : ''}</time>
+        <time class="meta" datetime="${row.start}">${dateSpan(row.start, row.end)}${row.type?.startsWith('test_') ? ' · ' + t('On demand') : ''}</time>
         <span class="entry-excerpt">${escape(row.excerpt)}</span></button>`).join('');
       if (!more) {
         panel.innerHTML = '<div class="workspace summaries-workspace"><div class="timeline"><div class="entry-list"></div></div><div class="summary-detail"></div></div>';
@@ -554,7 +550,7 @@ async function renderSummaries(region) {
       }
       const list = panel.querySelector('.entry-list');
       const scroll = list.scrollTop;
-      list.innerHTML = listMarkup + (next !== null ? '<button class="more" type="button" data-more-summaries>Load older summaries</button>' : '');
+      list.innerHTML = listMarkup + (next !== null ? `<button class="more" type="button" data-more-summaries>${t('Load older summaries')}</button>` : '');
       if (more) {
         list.scrollTop = scroll;
         list.querySelector('[data-more-summaries]')?.focus({ preventScroll:true });
@@ -589,18 +585,18 @@ async function renderSummaries(region) {
 }
 
 async function renderMemory(region) {
-  region.innerHTML = head('Memory', 'Context the bot carries into future entries') + '<div id="memory-data"></div>';
+  region.innerHTML = head(t('Memory'), t('Context the bot carries into future entries')) + '<div id="memory-data"></div>';
   const content = region.querySelector('#memory-data');
   content.innerHTML = status('Loading memory…');
   try {
     const { longTerm, recent } = await api('memory');
     if (!region.isConnected) return;
-    content.innerHTML = `<section class="text-panel"><h2>Long-term memory</h2>
-      ${longTerm?.content ? `<p class="meta">Updated ${escape(timeStamp(longTerm.updatedAt))}</p>${formatted(longTerm.content)}` : status('Long-term memory is empty.')}
+    content.innerHTML = `<section class="text-panel"><h2>${t('Long-term memory')}</h2>
+      ${longTerm?.content ? `<p class="meta">${escape(t('Updated {date}', {date:timeStamp(longTerm.updatedAt)}))}</p>${formatted(longTerm.content)}` : status('Long-term memory is empty.')}
     </section>
-    <section class="text-panel"><h2>Latest daily recap</h2>
+    <section class="text-panel"><h2>${t('Latest daily recap')}</h2>
       ${recent ? `<p class="meta">${fmt(recent.date)}</p>${formatted(recent.summary)}
-        <a class="quiet-button period-link" id="daily-summaries" href="#summaries">Browse daily summaries</a>` : status('No daily recap has been saved.')}
+        ${navigationLink('#summaries',t('Open daily summaries'),'id="daily-summaries"')}` : status('No daily recap has been saved.')}
     </section>`;
     content.querySelector('#daily-summaries')?.addEventListener('click', () => { summaryKind = 'daily'; });
     enter(content);
@@ -636,13 +632,18 @@ async function render() {
   if (page === 'trends') activeChartCleanup = renderTrends(region, overview);
 }
 
-document.querySelector('#theme').addEventListener('click', () => {
-  const theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-  try { localStorage.setItem('journal-appearance', theme); } catch { /* Optional preference. */ }
-  document.documentElement.dataset.theme = theme;
-  showThemeButton();
-  window.dispatchEvent(new Event('journal-theme'));
-});
+const languageSlot = document.querySelector('#language-slot');
+function languageMenu() {
+  bindLanguage(languageSlot, currentLanguage(), t('Language'), next => {
+    setLanguage(next);
+    syncTheme();
+    languageMenu();
+    languageSlot.querySelector('#language').focus({ preventScroll:true });
+    void render();
+  });
+}
+
+const syncTheme = bindTheme(document.querySelector('#theme'), () => window.dispatchEvent(new Event('journal-theme')));
 view.addEventListener('click', event => {
   if (!overview && event.target.closest('[data-retry]')) void render();
 });
@@ -652,6 +653,5 @@ window.addEventListener('resize', () => {
 window.addEventListener('hashchange', () => void render());
 window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 document.fonts?.ready.then(() => updateIndicator(nav));
-applyTheme();
-showThemeButton();
+languageMenu();
 void render();

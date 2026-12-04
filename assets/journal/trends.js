@@ -1,4 +1,6 @@
-import { api, bindTabs, dateFrom, dateSpan, enter, escape, fmt, head, plusDays, select, tabs } from './ui.js';
+import { api, dateFrom, dateSpan, enter, escape, fmt, head, plusDays } from './ui.js';
+import { count, t } from './i18n.js';
+import { bindTabs, checkbox, select, tabs } from './controls.js';
 
 const series = [
   ['mood','Mood','accent'], ['productivity','Productivity','slate'], ['routine','Routine','ochre'],
@@ -71,45 +73,45 @@ function makeBuckets(start, end, group, scores) {
 
 function chartPanel([id, title, metrics]) {
   const buttons = metrics.map(([key, name, color]) => `<button class="metric-button" data-metric="${key}"
-    aria-pressed="${!preferences.hidden.has(key)}"><i class="marker" style="background:var(--${color})"></i>${name}</button>`).join('');
+    aria-pressed="${!preferences.hidden.has(key)}"><i class="marker" style="background:var(--${color})"></i>${t(name)}</button>`).join('');
   return `<section class="chart-panel">
-    <div class="section-head"><h2>${title}</h2><span class="meta">0–10</span></div>
-    <div class="chart-legend" aria-label="Visible metrics">${buttons}</div>
+    <div class="section-head"><h2>${t(title)}</h2><span class="meta">0–10</span></div>
+    <div class="chart-legend" aria-label="${t('Visible metrics')}">${buttons}</div>
     <div class="chart-plot">
-      <canvas id="${id}" tabindex="0" role="img" aria-label="${title} chart" aria-describedby="chart-instructions"></canvas>
+      <canvas id="${id}" tabindex="0" role="img" aria-label="${t('{title} chart', { title:t(title) })}" aria-describedby="chart-instructions"></canvas>
       <div class="chart-tooltip" hidden></div>
     </div>
   </section>`;
 }
 
 function valueTable(model) {
-  const headers = series.map(([, title]) => `<th scope="col">${title}</th>`).join('');
+  const headers = series.map(([, title]) => `<th scope="col">${t(title)}</th>`).join('');
   const rows = model.buckets.filter(bucket => bucket.daysScored).slice().reverse().map(bucket => {
     const cells = series.map(([key]) => {
       const metric = bucket.metrics[key];
-      const count = model.group !== 'day' && metric.value !== null ? ` <span class="muted">(${metric.count}d)</span>` : '';
+      const count = model.group !== 'day' && metric.value !== null ? ` <span class="muted">(${t('{days}d', {days:metric.count})})</span>` : '';
       return `<td>${metric.value === null ? '—' : metric.value.toFixed(1)}${count}</td>`;
     }).join('');
     return `<tr><th scope="row">${dateSpan(bucket.first, bucket.last)}</th>${cells}</tr>`;
   }).join('');
   return `<details class="values" id="chart-values" ${preferences.valuesOpen ? 'open' : ''}>
-    <summary>View values</summary><div class="values-scroll"><table>
-      <caption class="visually-hidden">Recorded scores. Parentheses show scored days for each metric.</caption>
-      <thead><tr><th scope="col">Date</th>${headers}</tr></thead><tbody>${rows}</tbody>
+    <summary>${t('View values')}</summary><div class="values-scroll"><table>
+      <caption class="visually-hidden">${t('Recorded scores. Parentheses show scored days for each metric.')}</caption>
+      <thead><tr><th scope="col">${t('Date')}</th>${headers}</tr></thead><tbody>${rows}</tbody>
     </table></div></details>`;
 }
 
 function tooltipMarkup(bucket, visible, model) {
   const title = `<h3>${dateSpan(bucket.first, bucket.last)}</h3>`;
-  if (!visible.length) return title + '<p class="tooltip-coverage">Select a metric to see scores.</p>';
-  if (!visible.some(([key]) => bucket.metrics[key].value !== null)) return title + '<p class="tooltip-coverage">No scores in this period.</p>';
-  const coverage = model.group === 'day' ? '' : `<p class="tooltip-coverage">${bucket.daysScored} scored ${bucket.daysScored === 1 ? 'day' : 'days'}</p>`;
+  if (!visible.length) return title + `<p class="tooltip-coverage">${t('Select a metric to see scores.')}</p>`;
+  if (!visible.some(([key]) => bucket.metrics[key].value !== null)) return title + `<p class="tooltip-coverage">${t('No scores in this period.')}</p>`;
+  const coverage = model.group === 'day' ? '' : `<p class="tooltip-coverage">${count('scored', bucket.daysScored)}</p>`;
   return title + coverage + visible.map(([key, name, color]) => {
     const { value, count, trend } = bucket.metrics[key];
-    const suffix = model.group !== 'day' && value !== null ? ` <span class="muted">(${count}d)</span>` : '';
-    const average = preferences.trend && trend !== null ? `<p class="tooltip-coverage">${model.span}-day avg. ${trend.toFixed(1)}</p>` : '';
+    const suffix = model.group !== 'day' && value !== null ? ` <span class="muted">(${t('{days}d', {days:count})})</span>` : '';
+    const average = preferences.trend && trend !== null ? `<p class="tooltip-coverage">${t('{days}-day avg. {value}', { days:model.span, value:trend.toFixed(1) })}</p>` : '';
     return `<div class="tooltip-row">
-      <span><i class="marker" style="background:var(--${color})"></i>${name}</span>
+      <span><i class="marker" style="background:var(--${color})"></i>${t(name)}</span>
       <span class="tooltip-value">${value === null ? '—' : value.toFixed(1)}${suffix}</span>
     </div>${average}`;
   }).join('');
@@ -237,13 +239,13 @@ function drawPanel(panel, canvas, model, cursor, activePanel) {
 }
 
 export function renderTrends(region, overview) {
-  region.innerHTML = head('Trends', 'Scores inferred from journal entries') + `
+  region.innerHTML = head(t('Trends'), t('Scores inferred from journal entries')) + `
     <div class="trend-controls">
-      ${tabs('trend-range', 'Time range', ranges, preferences.range, 'trend-contents')}
+      ${tabs('trend-range', t('Time range'), ranges.map(([key,label]) => [key,t(label)]), preferences.range, 'trend-contents')}
       <div class="trend-options">
-        <label id="group-label" for="group">Group by</label>
+        <label id="group-label" for="group-button">${t('Group by')}</label>
         <span id="group-select"></span>
-        <label class="moving-option"><input id="moving-average" type="checkbox" ${preferences.trend ? 'checked' : ''}>Moving average</label>
+        ${checkbox('moving-average',t('Moving average'),preferences.trend)}
       </div>
     </div>
     <div id="trend-contents" role="tabpanel" aria-labelledby="trend-range-${preferences.range}"></div>`;
@@ -257,9 +259,9 @@ export function renderTrends(region, overview) {
 
   function groupField() {
     const choices = [
-      ['auto', 'Automatic · ' + groups[autoGroup[preferences.range]]], ...Object.entries(groups),
+      ['auto', t('Automatic · {group}', {group:t(groups[autoGroup[preferences.range]])})], ...Object.entries(groups).map(([key,label]) => [key,t(label)]),
     ];
-    groupSlot.innerHTML = select('group', 'Group by', choices, preferences.group);
+    groupSlot.innerHTML = select('group', t('Group by'), choices, preferences.group);
   }
 
   function draw() {
@@ -324,15 +326,15 @@ export function renderTrends(region, overview) {
     const empty = !start || !scoreData.some(row => row.date >= start && row.date <= overview.today);
     if (empty) {
       const after = start ? `<p class="meta">${dateSpan(start, overview.today)}</p>` : '';
-      content.innerHTML = `<section class="text-panel">${after}<h2>No scores in this range</h2></section>`;
+      content.innerHTML = `<section class="text-panel">${after}<h2>${t('No scores in this range')}</h2></section>`;
       return;
     }
     model = makeBuckets(start, overview.today, group, scoreData);
     content.innerHTML = `<p class="chart-summary"><strong>${dateSpan(start, overview.today)}</strong>
-      <span> · ${model.daysScored} scored ${model.daysScored === 1 ? 'day' : 'days'}</span>
-      ${preferences.trend ? `<span class="average-key">${model.span}-day moving average</span>` : ''}</p>
-      <p id="chart-instructions" class="visually-hidden">Hover or tap for scores. Use arrow keys to inspect dates. Press Escape to close.</p>
-      ${panels.map(chartPanel).join('')}<p class="chart-hint">Hover or tap a date to see scores.</p>
+      <span> · ${count('scored', model.daysScored)}</span>
+      ${preferences.trend ? `<span class="average-key">${t('{days}-day moving average', {days:model.span})}</span>` : ''}</p>
+      <p id="chart-instructions" class="visually-hidden">${t('Hover or tap for scores. Use arrow keys to inspect dates. Press Escape to close.')}</p>
+      ${panels.map(chartPanel).join('')}<p class="chart-hint">${t('Hover or tap a date to see scores.')}</p>
       ${valueTable(model)}<p class="visually-hidden" id="chart-announcement" role="status"></p>`;
     for (const canvas of content.querySelectorAll('canvas')) bindCanvas(canvas);
     content.querySelector('#chart-values').addEventListener('toggle', event => { preferences.valuesOpen = event.currentTarget.open; });
@@ -346,14 +348,14 @@ export function renderTrends(region, overview) {
       renderCharts();
       return;
     }
-    content.innerHTML = '<p class="status-text" role="status">Loading scores…</p>';
+    content.innerHTML = `<p class="status-text" role="status">${t('Loading scores…')}</p>`;
     try {
       scoreData = await api('metrics?' + new URLSearchParams({ from:overview.firstMetric, to:overview.today }));
       renderCharts(true);
     } catch (error) {
       if (!region.isConnected) return;
       content.innerHTML = `<div class="status-panel"><p role="alert">${escape(error.message)}</p>
-        <button type="button" class="quiet-button" data-retry-trends>Try again</button></div>`;
+        <button type="button" class="quiet-button" data-retry-trends>${t('Try again')}</button></div>`;
     }
   }
 

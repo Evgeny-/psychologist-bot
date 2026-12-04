@@ -94,7 +94,7 @@ For voice replies:
 
 ## Web journal
 
-The journal runs in the bot’s Node process. It reads the same SQLite database through a read-only connection. The archive includes Telegram and imported entries, and Trends groups the bot’s saved scores by day, week, or month. Summaries and Memory show content the bot already saved.
+The journal runs in the bot’s Node process. It reads the same SQLite database through a read-only connection. The archive includes Telegram and imported entries, and Trends groups the bot’s saved scores by day, week, or month. Summaries and Memory show content the bot already saved. The interface starts in the configured bot language. The language control switches between English and Russian.
 
 **Model details** rebuilds the system prompt and messages on demand with the same prompt builders the bot uses. The reconstruction uses the current rules and saved context, so it can differ from the original request. The entry or conversation supplies the saved response. Opening this panel makes no model call and saves no prompt or response.
 

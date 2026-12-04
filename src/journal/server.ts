@@ -13,7 +13,7 @@ const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
-  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
   '.woff2': 'font/woff2',
 };
 const NO_DATA = 'Journal data is temporarily unavailable.';
@@ -113,11 +113,15 @@ function json(response: ServerResponse, value: unknown, status = 200) {
 
 function loadAssets() {
   const buffers = new Map<string, { type: string; body: Buffer }>();
-  const filenames = ['index.html', 'login.html', 'journal.css', 'app.js', 'trends.js', 'ui.js', 'logo.svg'];
+  const filenames = ['index.html', 'login.html', 'journal.css', 'controls.css', 'app.js', 'trends.js', 'ui.js', 'controls.js', 'i18n.js', 'login.js', 'logo.png'];
   const fonts = readdirSync(new URL('fonts/', ASSET_DIR)).filter(file => file.endsWith('.woff2'));
   for (const file of [...filenames, ...fonts.map(font => `fonts/${font}`)]) {
     const extension = file.slice(file.lastIndexOf('.'));
-    buffers.set(file, { type: TYPES[extension], body: readFileSync(new URL(file, ASSET_DIR)) });
+    const asset = new URL(file, ASSET_DIR);
+    const body = extension === '.html' && config.language === 'ru'
+      ? Buffer.from(readFileSync(asset, 'utf8').replace('<html lang="en"', '<html lang="ru"'))
+      : readFileSync(asset);
+    buffers.set(file, { type: TYPES[extension], body });
   }
   return buffers;
 }

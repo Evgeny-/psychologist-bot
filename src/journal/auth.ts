@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import * as oidc from 'openid-client';
+import { logInfo, logWarn } from '../utils/logger.js';
 
 const LOGIN_TTL = 10 * 60;
 const SESSION_TTL = 12 * 60 * 60;
@@ -56,13 +57,19 @@ export function createTelegramAuth(url: URL, clientId: string, clientSecret: str
   const cookie = (name: string, value: string, ttl: number) =>
     `${name}=${value}; Path=${url.pathname}; Max-Age=${ttl}; Secure; HttpOnly; SameSite=Lax`;
 
+  const credentials = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
+  // Telegram's token exchange expects the raw credentials and the client ID in the form body.
+  const telegramClientAuth: oidc.ClientAuth = (_issuer, _client, body, headers) => {
+    body.set('client_id', clientId);
+    headers.set('authorization', `Basic ${credentials}`);
+  };
   let configuration: Promise<oidc.Configuration> | undefined;
   function getConfiguration() {
     configuration ??= oidc.discovery(
       ISSUER,
       clientId,
       clientSecret,
-      oidc.ClientSecretBasic(clientSecret),
+      telegramClientAuth,
       { execute: [oidc.enableNonRepudiationChecks] },
     ).catch(error => {
       configuration = undefined;
@@ -116,10 +123,14 @@ export function createTelegramAuth(url: URL, clientId: string, clientSecret: str
           idTokenExpected: true,
         });
         if (String(tokens.claims()?.id) !== ownerId) {
+          logWarn('journal.telegram_account_denied');
           redirect(response, url.pathname + '?login=denied', [clearFlow]);
           return;
         }
-      } catch {
+      } catch (error) {
+        const code = error instanceof Error && 'code' in error ? safeCode(error.code) : undefined;
+        const oauthError = error instanceof Error && 'error' in error ? safeCode(error.error) : undefined;
+        logWarn('journal.telegram_login_failed', { code, oauthError });
         redirect(response, url.pathname + '?login=failed', [clearFlow]);
         return;
       }
@@ -128,6 +139,7 @@ export function createTelegramAuth(url: URL, clientId: string, clientSecret: str
       prune(sessions, 24);
       const sessionId = randomBytes(32).toString('base64url');
       sessions.set(sessionId, { expires: Date.now() + SESSION_TTL * 1000 });
+      logInfo('journal.telegram_login_succeeded');
       redirect(response, url.pathname, [cookie(COOKIE, sessionId, SESSION_TTL), clearFlow]);
     },
 
@@ -137,4 +149,8 @@ export function createTelegramAuth(url: URL, clientId: string, clientSecret: str
       redirect(response, url.pathname, [cookie(COOKIE, '', 0), cookie(FLOW_COOKIE, '', 0)]);
     },
   };
+}
+
+function safeCode(value: unknown): string | undefined {
+  return typeof value === 'string' && /^[a-z0-9_]{1,60}$/i.test(value) ? value : undefined;
 }

@@ -6,6 +6,7 @@ import { formatDateLocal, todayLocal } from '../utils/date.js';
 import { buildAnalysisSystemPrompt, buildUserPromptWithContext } from '../services/analysis.js';
 import { buildThreadPrompt } from '../services/chat.js';
 import { decodeEntryVector, EMBEDDING_MODEL } from '../services/similarity.js';
+import { Vocabulary } from './vocabulary.js';
 
 export const METRICS = ['mood', 'productivity', 'routine', 'anxiety', 'stress'] as const;
 export type MetricKey = (typeof METRICS)[number];
@@ -134,11 +135,13 @@ function savedReflection(row: AnalysisRow) {
 
 /** A read-only connection to the bot database. The text index lives in SQLite's temporary schema. */
 export class JournalData {
+  readonly vocabulary: Vocabulary;
   private queries: Queries;
   private searchVersion?: number;
 
   constructor(private db: Database.Database) {
     this.queries = new Queries(db);
+    this.vocabulary = new Vocabulary(db, BODY);
     this.db.function('journal_label', { deterministic: true }, value =>
       typeof value === 'string' ? normalise(value.trim().normalize('NFC')) : null);
   }

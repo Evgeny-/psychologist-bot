@@ -22,12 +22,14 @@
     "marked": "18.4.0",
     "node-cron": "^4.2.1",
     "openai": "^6.27.0",
-    "openid-client": "^6.9.1"
+    "openid-client": "^6.9.1",
+    "snowball-stemmers": "0.6.0"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^25.3.5",
     "@types/node-cron": "^3.0.11",
+    "@types/snowball-stemmers": "0.6.2",
     "tsx": "^4.21.0",
     "typescript": "^5.9.3"
   }

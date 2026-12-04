@@ -39,6 +39,14 @@ function readDate(value: unknown, fallback: string) {
   return value;
 }
 
+function vocabularyMonth(value: unknown) {
+  if (typeof value !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(value) ||
+      Number(value.slice(0, 4)) < 1000 || Number(value.slice(0, 4)) > 9998) {
+    throw new HttpError(400, 'Choose a valid month.');
+  }
+  return value;
+}
+
 function entryFilter(input: Record<string, unknown>): EntryFilter {
   const from = readDate(input.from, '0001-01-01');
   const to = readDate(input.to, '9999-12-31');
@@ -149,7 +157,7 @@ function localizePage(template: string, language: string) {
 function loadAssets() {
   const buffers = new Map<string, { type: string; body: Buffer }>();
   const filenames = ['journal.css', 'controls.css', 'app.js', 'trends.js', 'ui.js', 'controls.js', 'i18n.js',
-    'messages.js', 'login.js', 'insights.js', 'memory.js', 'filters.js', 'logo.png'];
+    'messages.js', 'login.js', 'insights.js', 'memory.js', 'filters.js', 'vocabulary.js', 'vocabulary.css', 'logo.png'];
   const fonts = readdirSync(new URL('fonts/', ASSET_DIR)).filter(file => file.endsWith('.woff2'));
   for (const file of [...filenames, ...fonts.map(font => `fonts/${font}`)]) {
     const extension = file.slice(file.lastIndexOf('.'));
@@ -220,6 +228,22 @@ export function createJournalServer(
 
     const params = target.searchParams;
     if (method === 'GET' && route === 'api/overview') return json(response, store.overview());
+    if (method === 'GET' && route === 'api/vocabulary') {
+      const month = vocabularyMonth(params.get('month'));
+      const language = params.get('language') ?? 'auto';
+      if (language !== 'auto' && language !== 'ru' && language !== 'en') throw new HttpError(400, 'Choose Russian or English.');
+      return json(response, store.vocabulary.summary(month, language, config.language === 'en' ? 'en' : 'ru'));
+    }
+    if (method === 'POST' && route === 'api/vocabulary/term') {
+      const { month, language, kind, key } = await smallJson(request);
+      if (language !== 'ru' && language !== 'en') throw new HttpError(400, 'Choose Russian or English.');
+      if ((kind !== 'word' && kind !== 'marker') || typeof key !== 'string' || !/^[a-zа-яё][a-zа-яё' -]{0,59}$/i.test(key)) {
+        throw new HttpError(400, 'Choose a word or expression.');
+      }
+      const detail = store.vocabulary.detail(vocabularyMonth(month), language, kind, key);
+      if (!detail) throw new HttpError(404, 'Word or expression not found.');
+      return json(response, detail);
+    }
     if (method === 'GET' && route === 'api/entry-filters') return json(response, store.filterOptions());
     if (method === 'GET' && route === 'api/activity') {
       const year = integer(params.get('year'));

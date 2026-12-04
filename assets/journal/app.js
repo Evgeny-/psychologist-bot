@@ -5,6 +5,7 @@ import { extractedDetails } from './insights.js';
 import { archiveFilters, bindArchiveFilters, defaultFilters, filterCount } from './filters.js';
 import { renderMemory } from './memory.js';
 import { renderTrends } from './trends.js';
+import { renderVocabulary } from './vocabulary.js';
 
 const view = document.querySelector('#view');
 const nav = document.querySelector('.main-nav');
@@ -29,7 +30,7 @@ function errorPanel(error, retry = false) {
 
 function route() {
   const page = location.hash.slice(1).split('/')[0];
-  return ['archive', 'trends', 'summaries', 'memory'].includes(page) ? page : 'archive';
+  return ['archive', 'trends', 'vocabulary', 'summaries', 'memory'].includes(page) ? page : 'archive';
 }
 
 function filters() {
@@ -697,6 +698,14 @@ async function render() {
   if (page === 'summaries') await renderSummaries(region);
   if (page === 'memory') await renderMemory(region, () => { summaryKind = 'daily'; });
   if (page === 'trends') activeChartCleanup = renderTrends(region, overview);
+  if (page === 'vocabulary') {
+    renderVocabulary(region, overview, day => {
+      archive.from = archive.to = day;
+      archive.year = Number(day.slice(0, 4));
+      archive.query = '';
+      archive.advanced = { ...defaultFilters };
+    });
+  }
 }
 
 const languageSlot = document.querySelector('#language-slot');

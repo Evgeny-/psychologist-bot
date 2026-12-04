@@ -1,0 +1,83 @@
+.vocab-header { display:flex; align-items:center; justify-content:space-between; gap:14px; margin-bottom:18px }
+.vocab-header h2 { font-size:clamp(23px,4vw,32px); line-height:1.15; letter-spacing:-.7px }
+.vocab-header p { color:var(--muted); margin-top:5px; font-size:13px }
+.vocab-controls, .vocab-month-controls { display:flex; align-items:center; gap:5px }
+.vocab-controls { gap:10px; flex-wrap:wrap }
+.vocab-month-controls .icon-button { width:32px; height:36px; border-radius:9px; background:var(--panel); border:1px solid var(--line) }
+.vocab-month-controls .icon-button:hover { background:var(--inset) }
+.vocab-month-controls .icon-button:disabled { cursor:default; opacity:.42 }
+.vocab-month-controls [data-vocab-step="1"] .icon { transform:rotate(180deg) }
+.vocab-stats {
+  display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px;
+  margin:0 0 13px;
+}
+.vocab-stats > div { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:11px 13px }
+.vocab-stats dt { font-size:12px; color:var(--muted); line-height:1.35 }
+.vocab-stats dd { margin:4px 0 0; font-size:24px; line-height:1.1; color:var(--text); font-variant-numeric:tabular-nums }
+.vocab-workspace { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); align-items:start; gap:14px }
+.vocab-workspace.vocab-full { grid-template-columns:minmax(0,1fr) }
+.vocab-workspace .text-panel { margin:0; padding:16px 18px; min-width:0 }
+.vocab-results .segmented { margin-bottom:12px }
+#vocab-mode > button { padding-inline:11px }
+.vocab-results .status-text { padding:10px 0 4px }
+.vocab-table {
+  width:100%; table-layout:auto; border-collapse:collapse; text-align:end; font-size:13px;
+  font-variant-numeric:tabular-nums;
+}
+.vocab-table thead th { padding:5px 8px; color:var(--muted); font-size:11px; font-weight:500; white-space:nowrap }
+.vocab-table thead th:last-child { white-space:normal; max-width:9ch }
+.vocab-table tr > th:first-child { text-align:start }
+.vocab-table tbody :is(td,th) { border-top:1px solid var(--line); padding:4px 8px }
+.vocab-table tbody th { padding:0; overflow-wrap:anywhere; font-weight:500 }
+.vocab-table tbody button {
+  display:block; min-height:36px; width:100%; text-align:start; padding:5px 8px; border-radius:5px;
+  overflow-wrap:anywhere; line-height:1.35;
+}
+.vocab-table tr:hover, .vocab-table .vocab-active { background:var(--selected) }
+.vocab-table button:focus-visible { outline-offset:-2px }
+.vocab-ratio { color:var(--accent); font-weight:500 }
+.vocab-detail { min-height:255px; scroll-margin-block:14px }
+.vocab-detail-head h2 { font-size:24px; line-height:1.2; margin:0 0 3px }
+.vocab-detail-head p, .vocab-rate-caption, .vocab-chart-caption { color:var(--muted); font-size:12px }
+.vocab-rates { display:flex; gap:7px; margin:11px 0 3px }
+.vocab-rates > div { flex:1; padding:7px 9px; border-radius:8px; background:var(--inset) }
+.vocab-rates dt { color:var(--muted); font-size:11px }
+.vocab-rates dd { font-size:19px; line-height:1.2; font-variant-numeric:tabular-nums; margin:0 }
+.vocab-history { margin:14px 0 0; padding:11px 0 0; border-top:1px solid var(--line) }
+.vocab-chart-caption { min-height:24px }
+.vocab-bars { display:flex; gap:3px; justify-content:stretch; align-items:end; margin:5px 0 0 }
+.vocab-bar { flex:1 1 0; min-width:0; max-width:76px; padding:0; display:grid; align-items:end; gap:5px }
+.vocab-track {
+  display:flex; height:69px; align-items:end; justify-content:center;
+  border-bottom:1px solid var(--line); border-radius:6px 6px 0 0;
+}
+.vocab-track > span { width:62%; height:var(--level); border-radius:3px 3px 0 0; background:var(--heat2) }
+.vocab-bar:is(:hover,[aria-pressed="true"],:focus-visible) .vocab-track { background:var(--inset) }
+.vocab-bar:is(:hover,[aria-pressed="true"],:focus-visible) .vocab-track > span { background:var(--accent) }
+.vocab-bar.zero .vocab-track > span { height:2px }
+.vocab-bar.missing .vocab-track > span { background:none; border-top:2px dotted var(--muted); height:2px; opacity:.6 }
+.vocab-month-tick {
+  color:var(--muted); font-size:10px; max-width:100%; overflow:hidden; text-overflow:clip; white-space:nowrap;
+}
+.vocab-forms, .vocab-contexts { margin-top:13px; padding-top:11px; border-top:1px solid var(--line) }
+.vocab-forms ul { display:flex; flex-wrap:wrap; gap:4px 7px; margin:6px 0 0; padding:0; list-style:none }
+.vocab-forms li { display:flex; gap:6px; border-radius:6px; padding:2px 6px; background:var(--inset); font-size:12px }
+.vocab-forms b { font-weight:500; color:var(--muted) }
+.vocab-contexts blockquote { margin:8px 0 0; padding:4px 0 4px 10px; border-inline-start:2px solid var(--heat1); font-size:13px }
+.vocab-contexts a, .vocab-method a { color:var(--accent); text-decoration:underline; text-underline-offset:2px; font-size:12px }
+.vocab-method { margin:14px 2px 0; color:var(--muted); font-size:13px; max-width:75ch }
+.vocab-method summary { cursor:pointer; font-weight:500; color:var(--text) }
+.vocab-method p { margin:7px 0 }
+@media (max-width:760px) {
+  .vocab-header { align-items:flex-start; flex-direction:column; gap:7px }
+  .vocab-workspace { grid-template-columns:minmax(0,1fr) }
+  .vocab-workspace .text-panel { padding:13px 10px }
+  .vocab-stats { grid-template-columns:repeat(2,minmax(0,1fr)) }
+}
+@media (max-width:470px) {
+  .segmented.main-nav > a { font-size:12px; padding-inline:4px }
+  #vocab-mode { width:100% }
+  #vocab-mode > button { flex:1 1 auto; min-width:0; white-space:normal; padding:6px; font-size:12px }
+  .vocab-table :is(td,th) { padding-inline:5px }
+  .vocab-bar:nth-child(2n):not(:last-child) .vocab-month-tick { visibility:hidden }
+}

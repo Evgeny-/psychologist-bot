@@ -5,6 +5,7 @@ import { todayLocal, shiftLocalDate } from '../utils/date.js';
 import { config } from '../config.js';
 import { t } from '../i18n/index.js';
 import { sendRawHtmlMessages, markdownToHtml } from '../utils/telegram.js';
+import type { Queries } from '../db/queries.js';
 import { queries } from '../db/index.js';
 import { sendAudioReply } from './audio-replies.js';
 import { buildSystemPromptWithUserMemory, sanitizeDailyMemorySummary } from './memory-context.js';
@@ -372,9 +373,9 @@ function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T
  * channel: the same recommendation three times does not raise the odds of action, it
  * lowers trust in every message that follows.
  */
-function buildAlreadyAskedBlock(): string | null {
+function buildAlreadyAskedBlock(source: Queries): string | null {
   try {
-    const questions = queries.getRecentClosingQuestions(10);
+    const questions = source.getRecentClosingQuestions(10);
     if (questions.length === 0) return null;
     const header = config.language === 'ru'
       ? '--- УЖЕ СПРОШЕНО (не повторяй ни один из этих вопросов — ни дословно, ни по смыслу) ---'
@@ -402,9 +403,9 @@ function buildAddressBlock(): string | null {
 }
 
 /** Replacements already offered, so the same sentence is not handed back every evening. */
-function buildAlreadyOfferedBlock(): string | null {
+function buildAlreadyOfferedBlock(source: Queries): string | null {
   try {
-    const recent = queries.getRecentSayInstead(10);
+    const recent = source.getRecentSayInstead(10);
     if (recent.length === 0) return null;
     const header = config.language === 'ru'
       ? '--- УЖЕ ПРЕДЛАГАЛ (не повторяй эти замены) ---'
@@ -416,9 +417,9 @@ function buildAlreadyOfferedBlock(): string | null {
   }
 }
 
-function buildYesterdayIntentionsBlock(yesterday: string): string | null {
+function buildYesterdayIntentionsBlock(yesterday: string, source: Queries): string | null {
   try {
-    const items = queries.getActionItemsForDate(yesterday).slice(0, 5);
+    const items = source.getActionItemsForDate(yesterday).slice(0, 5);
     if (items.length === 0) return null;
     const header = config.language === 'ru'
       ? '--- ВЧЕРАШНИЕ НАМЕРЕНИЯ (спроси об одном, если уместно) ---'
@@ -437,14 +438,15 @@ export async function buildUserPromptWithContext(
   date: string,
   entryId: number,
   entryVector: Float32Array | null,
+  source: Queries = queries,
 ): Promise<string> {
-  const earlier = queries.getEarlierEntriesForDate(date, entryId);
+  const earlier = source.getEarlierEntriesForDate(date, entryId);
   const yesterday = getYesterdayDate(date);
-  const yesterdayEntries = queries.getEntriesByDateRange(yesterday, yesterday);
+  const yesterdayEntries = source.getEntriesByDateRange(yesterday, yesterday);
 
   const sections: string[] = [];
 
-  const entryRow = queries.getEntryById(entryId);
+  const entryRow = source.getEntryById(entryId);
   const entryTime = entryRow?.local_time;
   if (entryTime) {
     sections.push(config.language === 'ru'
@@ -454,18 +456,18 @@ export async function buildUserPromptWithContext(
 
   // He answers the morning questions with an ordinary entry and does not say which question
   // he is answering, so the analysis has to be told what was asked.
-  const morningBlock = buildMorningQuestionsBlock(date, entryRow?.created_at);
+  const morningBlock = buildMorningQuestionsBlock(date, entryRow?.created_at, source);
   if (morningBlock) sections.push(morningBlock);
 
-  const intentionsBlock = buildYesterdayIntentionsBlock(yesterday);
+  const intentionsBlock = buildYesterdayIntentionsBlock(yesterday, source);
   if (intentionsBlock) sections.push(intentionsBlock);
 
-  const patternBlock = buildPatternContextBlock(config.language);
+  const patternBlock = buildPatternContextBlock(config.language, source);
   if (patternBlock) sections.push(patternBlock);
 
-  const alreadyAskedBlock = buildAlreadyAskedBlock();
+  const alreadyAskedBlock = buildAlreadyAskedBlock(source);
   const addressBlock = buildAddressBlock();
-  const alreadyOfferedBlock = buildAlreadyOfferedBlock();
+  const alreadyOfferedBlock = buildAlreadyOfferedBlock(source);
   if (alreadyAskedBlock) sections.push(alreadyAskedBlock);
   if (addressBlock) sections.push(addressBlock);
   if (alreadyOfferedBlock) sections.push(alreadyOfferedBlock);
@@ -476,7 +478,7 @@ export async function buildUserPromptWithContext(
 
   const similarBlock = entryVector
     ? await withTimeout(
-        findSimilarEpisodes(text, { excludeEntryId: entryId, queryVec: entryVector }),
+        findSimilarEpisodes(text, { excludeEntryId: entryId, queryVec: entryVector }, source),
         4000,
         null,
       )
@@ -526,6 +528,15 @@ export async function buildUserPromptWithContext(
   return sections.join('\n\n') + '\n\n' + text;
 }
 
+export function buildAnalysisSystemPrompt(entryDate: string, source: Queries = queries): string {
+  return buildSystemPromptWithUserMemory(
+    getDailySystemPrompt(config.language),
+    entryDate,
+    { includeReferenceDate: false },
+    source,
+  );
+}
+
 export async function analyzeEntry(
   api: Api,
   chatId: number,
@@ -536,11 +547,7 @@ export async function analyzeEntry(
   date?: string,
 ): Promise<ExtractedMetrics> {
   const entryDate = date || todayLocal();
-  const systemPrompt = buildSystemPromptWithUserMemory(
-    getDailySystemPrompt(config.language),
-    entryDate,
-    { includeReferenceDate: false },
-  );
+  const systemPrompt = buildAnalysisSystemPrompt(entryDate);
   // One embedding call per entry: the same vector serves the similarity lookup below
   // and is persisted afterwards for future lookups.
   const entryVector = await withTimeout(

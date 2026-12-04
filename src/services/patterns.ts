@@ -1,4 +1,5 @@
 import type { BotLanguage } from '../config.js';
+import type { Queries } from '../db/queries.js';
 import { queries } from '../db/index.js';
 import { todayLocal, shiftLocalDate } from '../utils/date.js';
 import { logWarn } from '../utils/logger.js';
@@ -25,8 +26,8 @@ function normalizeType(raw: string): string {
 }
 
 /** Visit every recorded distortion (normalized type + local entry date), across all analyses. */
-function forEachDistortion(visit: (type: string, date: string) => void): void {
-  const rows = queries.getAnalysesWithDistortions();
+function forEachDistortion(visit: (type: string, date: string) => void, source: Queries = queries): void {
+  const rows = source.getAnalysesWithDistortions();
 
   for (const row of rows) {
     let parsed: unknown;
@@ -53,7 +54,7 @@ function forEachDistortion(visit: (type: string, date: string) => void): void {
 }
 
 /** Count cognitive distortions across all analyses, total and within the last 30 days. */
-export function getDistortionCounts(): DistortionCount[] {
+export function getDistortionCounts(source: Queries = queries): DistortionCount[] {
   const cutoff = shiftLocalDate(todayLocal(), -30);
   const totals = new Map<string, { total: number; last30: number }>();
 
@@ -62,7 +63,7 @@ export function getDistortionCounts(): DistortionCount[] {
     bucket.total += 1;
     if (date >= cutoff) bucket.last30 += 1;
     totals.set(type, bucket);
-  });
+  }, source);
 
   return Array.from(totals.entries())
     .map(([type, counts]) => ({ type, total: counts.total, last30: counts.last30 }))
@@ -90,9 +91,9 @@ export function getDistortionCountsByRange(ranges: DateRange[]): DistortionRange
 }
 
 /** A context block listing the top recurring distortions with total / last-30-day counts. */
-export function buildPatternContextBlock(language: BotLanguage): string | null {
+export function buildPatternContextBlock(language: BotLanguage, source: Queries = queries): string | null {
   try {
-    const counts = getDistortionCounts();
+    const counts = getDistortionCounts(source);
     if (counts.length === 0) return null;
 
     const top = counts.slice(0, 7);

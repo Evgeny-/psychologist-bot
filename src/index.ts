@@ -1,6 +1,7 @@
 import os from 'node:os';
 import { config } from './config.js';
 import { createBot } from './bot.js';
+import { startConfiguredJournal } from './journal/server.js';
 import { startScheduler } from './services/scheduler.js';
 import { sendSplitMessages } from './utils/telegram.js';
 import { getLogFilePath, logError, logInfo, logWarn } from './utils/logger.js';
@@ -103,6 +104,7 @@ async function main() {
     checkAnthropicKey(),
   ]);
 
+  const journal = await startConfiguredJournal();
   startScheduler(bot.api);
 
   // Startup message goes to discussion group
@@ -140,6 +142,7 @@ async function main() {
 
   const shutdown = (signal: string) => {
     logInfo('app.shutdown', { signal });
+    journal?.close();
     bot.stop();
     process.exit(0);
   };

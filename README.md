@@ -92,6 +92,34 @@ For voice replies:
 - Set `ELEVENLABS_TTS_VOICE_ID` if you want ElevenLabs TTS as the primary voice provider
 - Or rely on OpenAI TTS fallback with `OPENAI_TTS_MODEL` and `OPENAI_TTS_VOICE`
 
+## Web journal
+
+The journal runs in the bot’s Node process. It reads the same SQLite database through a read-only connection. The archive includes Telegram and imported entries, and Trends groups the bot’s saved scores by day, week, or month. Summaries and Memory show content the bot already saved.
+
+**Model details** rebuilds the system prompt and messages on demand with the same prompt builders the bot uses. The reconstruction uses the current rules and saved context, so it can differ from the original request. The entry or conversation supplies the saved response. Opening this panel makes no model call and saves no prompt or response.
+
+Text search runs locally with SQLite FTS5. **Find related entries** uses the configured OpenAI key to embed the submitted phrase and compare it with vectors already stored by the bot.
+
+### Enable Telegram sign-in
+
+1. Set up an HTTPS hostname on the existing nginx server. A dedicated hostname isolates the journal from scripts in other projects on the shared origin.
+2. In BotFather, open the bot’s **Login Widget** settings. Register the journal origin and its full callback URL, such as `https://journal.example.com/auth/callback`.
+3. Set `JOURNAL_URL` to the journal’s public URL, `JOURNAL_TELEGRAM_CLIENT_ID` and `JOURNAL_TELEGRAM_CLIENT_SECRET` to the BotFather values, and `JOURNAL_TELEGRAM_OWNER_ID` to the Telegram user ID allowed to read the diary. The owner ID is a personal account ID.
+4. In the HTTPS nginx virtual host, proxy the journal to the loopback port. Port `8788` is the default. Keep the public path in the proxied request if `JOURNAL_URL` includes a path.
+
+   ```nginx
+   location / {
+       proxy_pass http://127.0.0.1:8788;
+       proxy_set_header Host $host;
+       proxy_set_header X-Forwarded-Proto https;
+       access_log off;
+   }
+   ```
+
+5. Deploy through GitHub, then open the HTTPS URL. The journal serves diary data after Telegram verifies the configured account. A bot restart expires the journal session.
+
+Without `JOURNAL_URL` the web listener stays off. [Telegram Login](https://core.telegram.org/bots/telegram-login)
+
 ## Tech Stack
 
 TypeScript, Node.js (ESM), [grammy](https://grammy.dev/), SQLite (better-sqlite3), node-cron, ElevenLabs Scribe v2, Claude Sonnet 4.6, OpenAI GPT-5.4 mini

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Journal</title>
+  <link rel="icon" href="./logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./journal.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <div class="shell">
+    <header class="rail">
+      <a class="brand" href="#archive"><img class="logo" src="./logo.svg" alt="" width="38" height="38">Journal</a>
+      <nav class="segmented main-nav" aria-label="Journal">
+        <a href="#archive" data-route="archive">Archive</a>
+        <a href="#trends" data-route="trends">Trends</a>
+        <a href="#summaries" data-route="summaries">Summaries</a>
+        <a href="#memory" data-route="memory">Memory</a>
+      </nav>
+      <div class="header-actions">
+        <button id="theme" class="icon-button" type="button" aria-label="Switch to dark appearance"></button>
+        <form action="./auth/logout" method="post"><button class="quiet-button signout" type="submit">Sign out</button></form>
+      </div>
+    </header>
+    <main class="content" id="view"><p class="status-text" role="status">Opening journal…</p></main>
+  </div>
+</body>
+</html>

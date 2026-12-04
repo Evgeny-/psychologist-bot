@@ -1,5 +1,6 @@
 import OpenAI from 'openai';
 import { config } from '../config.js';
+import type { Queries } from '../db/queries.js';
 import { queries } from '../db/index.js';
 import { RECENT_DAILY_MEMORY_DAYS } from '../prompts/memory.js';
 import { shiftLocalDate, todayLocal } from '../utils/date.js';
@@ -17,12 +18,12 @@ function getClient(): OpenAI | null {
 }
 
 /** Compute an embedding vector for arbitrary text. Null without a key / on empty input. */
-export async function computeEntryVector(text: string): Promise<Float32Array | null> {
+export async function computeEntryVector(text: string, signal?: AbortSignal): Promise<Float32Array | null> {
   const openai = getClient();
   if (!openai) return null;
   const input = text.replace(/\s+/g, ' ').trim().slice(0, MAX_EMBED_CHARS);
   if (!input) return null;
-  const response = await openai.embeddings.create({ model: EMBEDDING_MODEL, input });
+  const response = await openai.embeddings.create({ model: EMBEDDING_MODEL, input }, signal ? { signal, maxRetries: 0 } : undefined);
   const vector = response.data[0]?.embedding;
   if (!Array.isArray(vector) || vector.length === 0) return null;
   return Float32Array.from(vector);
@@ -37,8 +38,10 @@ export function storeEntryVector(entryId: number, vector: Float32Array): void {
   });
 }
 
-function bufferToFloat32(buffer: Buffer): Float32Array {
-  return new Float32Array(buffer.buffer, buffer.byteOffset, Math.floor(buffer.byteLength / 4));
+export function decodeEntryVector(buffer: Buffer): Float32Array {
+  const size = Float32Array.BYTES_PER_ELEMENT;
+  if (buffer.byteOffset % size) return new Float32Array(Uint8Array.from(buffer).buffer, 0, Math.floor(buffer.length / size));
+  return new Float32Array(buffer.buffer, buffer.byteOffset, Math.floor(buffer.length / size));
 }
 
 function cosine(a: Float32Array, b: Float32Array): number {
@@ -53,6 +56,11 @@ function cosine(a: Float32Array, b: Float32Array): number {
   }
   if (normA === 0 || normB === 0) return 0;
   return dot / (Math.sqrt(normA) * Math.sqrt(normB));
+}
+
+export function scoreEntryVector(query: Float32Array, stored: Buffer): number {
+  if (stored.length !== query.byteLength) return 0;
+  return cosine(query, decodeEntryVector(stored));
 }
 
 /** Compute and store the embedding for an entry. No-op without an OpenAI key. */
@@ -74,14 +82,14 @@ interface SimilarOptions {
  * Find past episodes semantically similar to `text`. Returns a formatted context block
  * or null if nothing relevant / embeddings unavailable. Fully fail-soft.
  */
-export async function findSimilarEpisodes(text: string, opts: SimilarOptions = {}): Promise<string | null> {
+export async function findSimilarEpisodes(text: string, opts: SimilarOptions = {}, source: Queries = queries): Promise<string | null> {
   const { excludeEntryId, topK = 4, minSimilarity = 0.35 } = opts;
   try {
     if (!config.keys.openai && !opts.queryVec) return null;
 
     // Cheap checks first: don't pay for an embedding call when there is nothing to compare against.
     // Vectors from a different embedding model are incomparable — filter them out explicitly.
-    const embeddings = queries.getAllEntryEmbeddings().filter((row) => row.model === EMBEDDING_MODEL);
+    const embeddings = source.getAllEntryEmbeddings().filter((row) => row.model === EMBEDDING_MODEL);
     if (embeddings.length === 0) return null;
 
     const queryVec = opts.queryVec ?? await computeEntryVector(text);
@@ -90,7 +98,7 @@ export async function findSimilarEpisodes(text: string, opts: SimilarOptions = {
     // Exclude entries from the same date as the current entry (usually "today").
     let excludeDate: string | null = null;
     if (excludeEntryId !== undefined) {
-      const self = queries.getEntrySnippetsByIds([excludeEntryId]);
+      const self = source.getEntrySnippetsByIds([excludeEntryId]);
       excludeDate = self[0]?.date ?? null;
     }
     // The last RECENT_DAILY_MEMORY_DAYS are already present in the system prompt as
@@ -101,7 +109,7 @@ export async function findSimilarEpisodes(text: string, opts: SimilarOptions = {
     const scored: Array<{ entryId: number; sim: number }> = [];
     for (const row of embeddings) {
       if (excludeEntryId !== undefined && row.entry_id === excludeEntryId) continue;
-      const sim = cosine(queryVec, bufferToFloat32(row.vector));
+      const sim = scoreEntryVector(queryVec, row.vector);
       if (sim >= minSimilarity) scored.push({ entryId: row.entry_id, sim });
     }
     if (scored.length === 0) return null;
@@ -110,7 +118,7 @@ export async function findSimilarEpisodes(text: string, opts: SimilarOptions = {
     // Extra headroom: the date filters below (same-day, recent window, per-date dedup)
     // can discard a large share of the top-scored candidates.
     const candidates = scored.slice(0, topK + 15);
-    const snippets = queries.getEntrySnippetsByIds(candidates.map((c) => c.entryId));
+    const snippets = source.getEntrySnippetsByIds(candidates.map((c) => c.entryId));
     const snippetById = new Map(snippets.map((s) => [s.id, s]));
 
     const picked: Array<{ date: string; text: string }> = [];
@@ -125,7 +133,7 @@ export async function findSimilarEpisodes(text: string, opts: SimilarOptions = {
     }
     if (picked.length === 0) return null;
 
-    const summaries = queries.getDailyMemorySummariesByDates(picked.map((p) => p.date));
+    const summaries = source.getDailyMemorySummariesByDates(picked.map((p) => p.date));
 
     const header = config.language === 'ru'
       ? '--- ПОХОЖИЕ ЭПИЗОДЫ ИЗ ПРОШЛОГО (используй только если реально релевантно; помогает вспомнить, что сработало) ---'

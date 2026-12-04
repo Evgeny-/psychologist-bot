@@ -3,6 +3,7 @@ import { createLLMProvider, createAllLLMProviders, type ChatMessage } from '../p
 import { getChatSystemPrompt } from '../prompts/chat.js';
 import { config } from '../config.js';
 import { sendRawHtmlMessages, markdownToHtml } from '../utils/telegram.js';
+import type { Queries, ThreadMessageRow } from '../db/queries.js';
 import { queries } from '../db/index.js';
 import { sendAudioReply } from './audio-replies.js';
 import { buildSystemPromptWithUserMemory } from './memory-context.js';
@@ -36,24 +37,23 @@ function parseChatResponse(text: string): ParsedChatResponse {
   };
 }
 
-export async function handleThreadReply(
-  api: Api,
-  chatId: number,
-  threadId: number,
+export function buildThreadPrompt(
+  history: Pick<ThreadMessageRow, 'role' | 'content'>[],
   userMessage: string,
-  replyToMessageId?: number,
-): Promise<void> {
+  referenceDate = todayLocal(),
+  source: Queries = queries,
+): { systemPrompt: string; messages: ChatMessage[] } {
   let systemPrompt = buildSystemPromptWithUserMemory(
     getChatSystemPrompt(config.language),
-    todayLocal(),
+    referenceDate,
     { includeReferenceDate: true },
+    source,
   );
   // Threads are where the deepest work happens — give them the same pattern
   // statistics the daily analysis gets.
-  const patternBlock = buildPatternContextBlock(config.language);
+  const patternBlock = buildPatternContextBlock(config.language, source);
   if (patternBlock) systemPrompt = `${systemPrompt}\n\n${patternBlock}`;
 
-  const history = queries.getThreadMessages(threadId);
   const messages: ChatMessage[] = [];
   // A thread under a letter starts with the bot's own text (in compare mode, one per provider).
   // Chat APIs want a user turn first and alternating roles, so open with a stub that says what
@@ -71,6 +71,19 @@ export async function handleThreadReply(
     if (last && last.role === m.role) last.content += `\n\n${m.content}`;
     else messages.push({ ...m });
   }
+
+  return { systemPrompt, messages };
+}
+
+export async function handleThreadReply(
+  api: Api,
+  chatId: number,
+  threadId: number,
+  userMessage: string,
+  replyToMessageId?: number,
+): Promise<void> {
+  const history = queries.getThreadMessages(threadId);
+  const { systemPrompt, messages } = buildThreadPrompt(history, userMessage);
 
   queries.insertThreadMessage({
     thread_id: threadId,

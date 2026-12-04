@@ -4,7 +4,7 @@ import { initDb } from './schema.js';
 import { Queries } from './queries.js';
 
 // Overridable for offline tooling (prompt-eval harness runs against a DB dump).
-const DB_PATH = process.env.DB_PATH || 'data/cbt-bot.db';
+export const DB_PATH = process.env.DB_PATH || 'data/cbt-bot.db';
 
 mkdirSync('data', { recursive: true });
 

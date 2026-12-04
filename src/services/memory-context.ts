@@ -1,6 +1,6 @@
 import { config } from '../config.js';
 import { queries } from '../db/index.js';
-import type { MetricsRow } from '../db/queries.js';
+import type { MetricsRow, Queries } from '../db/queries.js';
 import { DAILY_MEMORY_SUMMARY_MAX_LENGTH, RECENT_DAILY_MEMORY_DAYS } from '../prompts/memory.js';
 import { shiftLocalDate } from '../utils/date.js';
 import { averageMetric, formatCompactNumber } from '../utils/format.js';
@@ -25,15 +25,15 @@ function formatMetricsForDate(metrics: MetricsRow[]): string | null {
   return parts.length > 0 ? parts.join(', ') : null;
 }
 
-function buildRecentDailyMemoryBlock(referenceDate: string, options: MemoryPromptOptions): string | null {
+function buildRecentDailyMemoryBlock(referenceDate: string, options: MemoryPromptOptions, source: Queries): string | null {
   const includeReferenceDate = options.includeReferenceDate ?? true;
   const endDate = includeReferenceDate ? referenceDate : shiftLocalDate(referenceDate, -1);
   const startDate = shiftLocalDate(endDate, -(RECENT_DAILY_MEMORY_DAYS - 1));
 
-  const memories = queries.getDailyMemoryByDateRange(startDate, endDate);
+  const memories = source.getDailyMemoryByDateRange(startDate, endDate);
   if (memories.length === 0) return null;
 
-  const metrics = queries.getMetricsByDateRange(startDate, endDate);
+  const metrics = source.getMetricsByDateRange(startDate, endDate);
   const metricsByDate = new Map<string, MetricsRow[]>();
   for (const row of metrics) {
     const existing = metricsByDate.get(row.date);
@@ -64,9 +64,10 @@ export function buildSystemPromptWithUserMemory(
   basePrompt: string,
   referenceDate: string,
   options: MemoryPromptOptions = {},
+  source: Queries = queries,
 ): string {
   const blocks: string[] = [];
-  const memory = queries.getMemory();
+  const memory = source.getMemory();
 
   if (memory) {
     const label = config.language === 'ru'
@@ -75,7 +76,7 @@ export function buildSystemPromptWithUserMemory(
     blocks.push(`${label}\n${memory}\n---`);
   }
 
-  const recentDailyMemory = buildRecentDailyMemoryBlock(referenceDate, options);
+  const recentDailyMemory = buildRecentDailyMemoryBlock(referenceDate, options, source);
   if (recentDailyMemory) blocks.push(recentDailyMemory);
 
   if (blocks.length === 0) return basePrompt;

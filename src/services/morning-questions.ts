@@ -1,5 +1,6 @@
 import type { Api } from 'grammy';
 import { config } from '../config.js';
+import type { Queries } from '../db/queries.js';
 import { queries } from '../db/index.js';
 import { t } from '../i18n/index.js';
 import { todayLocal } from '../utils/date.js';
@@ -55,8 +56,8 @@ export async function sendMorningQuestions(
  * The block the daily analysis gets when the entry may be answering this morning's questions.
  * Only for entries saved after the post: an entry from before it cannot be an answer.
  */
-export function buildMorningQuestionsBlock(date: string, entryCreatedAt: string | undefined): string | null {
-  const row = queries.getMorningQuestionsForDate(date);
+export function buildMorningQuestionsBlock(date: string, entryCreatedAt: string | undefined, source: Queries = queries): string | null {
+  const row = source.getMorningQuestionsForDate(date);
   if (!row) return null;
   if (entryCreatedAt && entryCreatedAt < row.created_at) return null;
 

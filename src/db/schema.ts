@@ -189,6 +189,12 @@ export function initDb(dbPath: string = 'data/cbt-bot.db'): Database.Database {
       updated_at TEXT
     );
 
+    CREATE TABLE IF NOT EXISTS journal_sessions (
+      token_hash TEXT PRIMARY KEY NOT NULL,
+      login_scope TEXT NOT NULL,
+      expires_at INTEGER NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS daily_memory (
       date TEXT PRIMARY KEY,
       summary TEXT NOT NULL,

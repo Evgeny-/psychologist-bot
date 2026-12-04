@@ -116,7 +116,7 @@ Text search runs locally with SQLite FTS5. **Find related entries** sends the su
    }
    ```
 
-5. Deploy through GitHub, then open the HTTPS URL. The journal serves diary data after Telegram verifies the configured account. A bot restart expires the journal session.
+5. Deploy through GitHub, then open the HTTPS URL. The journal serves diary data after Telegram verifies the configured account. Sessions survive bot restarts and expire after 12 hours or when the owner signs out.
 
 Without `JOURNAL_URL` the web listener stays off. [Telegram Login](https://core.telegram.org/bots/telegram-login)
 

@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import { readFileSync, readdirSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { config } from '../config.js';
-import { DB_PATH, queries } from '../db/index.js';
+import { db, DB_PATH, queries } from '../db/index.js';
 import type { Queries } from '../db/queries.js';
 import { MEMORY_MAX_LENGTH } from '../prompts/memory.js';
 import { computeEntryVector, EMBEDDING_MODEL, scoreEntryVector } from '../services/similarity.js';
@@ -312,7 +312,7 @@ export async function startConfiguredJournal() {
     if ((id && !/^\d+$/.test(id)) || (owner && !/^\d+$/.test(owner))) {
       throw new Error('Journal Telegram client and owner IDs must be numeric.');
     }
-    const auth = id && secret && owner ? createTelegramAuth(url, id, secret, owner) : createPendingTelegramAuth(url);
+    const auth = id && secret && owner ? createTelegramAuth(url, id, secret, owner, db) : createPendingTelegramAuth(url);
     if (!id || !secret || !owner) logWarn('journal.telegram_setup_pending');
     database = new Database(DB_PATH, { readonly: true, fileMustExist: true });
     const server = createJournalServer(url, new JournalData(database), auth, queries);

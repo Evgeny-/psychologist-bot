@@ -1,10 +1,13 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import type Database from 'better-sqlite3';
 import * as oidc from 'openid-client';
 import { logInfo, logWarn } from '../utils/logger.js';
 
 const LOGIN_TTL = 10 * 60;
 const SESSION_TTL = 12 * 60 * 60;
+const SESSION_LIMIT = 24;
+const SESSION_TOKEN = /^[\w-]{43}$/;
 const COOKIE = '__Secure-journal_session';
 const FLOW_COOKIE = '__Secure-journal_login';
 const ISSUER = new URL('https://oauth.telegram.org');
@@ -22,6 +25,10 @@ export interface JournalAuth {
 function readCookie(request: IncomingMessage, name: string): string {
   const part = request.headers.cookie?.split(';').map(value => value.trim()).find(value => value.startsWith(name + '='));
   return part?.slice(name.length + 1) ?? '';
+}
+
+function hash(value: string) {
+  return createHash('sha256').update(value).digest('hex');
 }
 
 function prune<T extends Key>(items: Map<string, T>, cap: number) {
@@ -50,8 +57,35 @@ export function createPendingTelegramAuth(url: URL): JournalAuth {
   };
 }
 
-export function createTelegramAuth(url: URL, clientId: string, clientSecret: string, ownerId: string): JournalAuth {
-  const sessions = new Map<string, Key>();
+export function createTelegramAuth(
+  url: URL, clientId: string, clientSecret: string, ownerId: string, database: Database.Database,
+): JournalAuth {
+  const scope = hash(JSON.stringify([url.href, clientId, clientSecret, ownerId]));
+  const findSession = database.prepare(`
+    SELECT 1 FROM journal_sessions WHERE token_hash = ? AND login_scope = ? AND expires_at > ?
+  `);
+  const removeSession = database.prepare('DELETE FROM journal_sessions WHERE token_hash = ? AND login_scope = ?');
+  const removeExpired = database.prepare('DELETE FROM journal_sessions WHERE expires_at <= ?');
+  const addSession = database.prepare('INSERT INTO journal_sessions (token_hash, login_scope, expires_at) VALUES (?, ?, ?)');
+  const capSessions = database.prepare(`
+    DELETE FROM journal_sessions WHERE token_hash IN (
+      SELECT token_hash FROM journal_sessions WHERE login_scope = ?
+      ORDER BY expires_at DESC, rowid DESC LIMIT -1 OFFSET ?
+    )
+  `);
+
+  function revoke(request: IncomingMessage) {
+    const token = readCookie(request, COOKIE);
+    if (SESSION_TOKEN.test(token)) removeSession.run(hash(token), scope);
+  }
+
+  const saveSession = database.transaction((request: IncomingMessage, token: string, now: number) => {
+    revoke(request);
+    removeExpired.run(now);
+    addSession.run(hash(token), scope, now + SESSION_TTL * 1000);
+    capSessions.run(scope, SESSION_LIMIT);
+  });
+
   const pending = new Map<string, Login>();
   const callbackUrl = new URL('auth/callback', url);
   const cookie = (name: string, value: string, ttl: number) =>
@@ -80,11 +114,10 @@ export function createTelegramAuth(url: URL, clientId: string, clientSecret: str
 
   return {
     session(request) {
-      const sessionId = readCookie(request, COOKIE);
-      const session = sessions.get(sessionId);
-      if (session && session.expires > Date.now()) return sessionId;
-      sessions.delete(sessionId);
-      return undefined;
+      const token = readCookie(request, COOKIE);
+      if (!SESSION_TOKEN.test(token)) return undefined;
+      const tokenHash = hash(token);
+      return findSession.get(tokenHash, scope, Date.now()) ? tokenHash : undefined;
     },
 
     async start(request, response) {
@@ -135,16 +168,14 @@ export function createTelegramAuth(url: URL, clientId: string, clientSecret: str
         return;
       }
 
-      sessions.delete(readCookie(request, COOKIE));
-      prune(sessions, 24);
       const sessionId = randomBytes(32).toString('base64url');
-      sessions.set(sessionId, { expires: Date.now() + SESSION_TTL * 1000 });
+      saveSession.immediate(request, sessionId, Date.now());
       logInfo('journal.telegram_login_succeeded');
       redirect(response, url.pathname, [cookie(COOKIE, sessionId, SESSION_TTL), clearFlow]);
     },
 
     logout(request, response) {
-      sessions.delete(readCookie(request, COOKIE));
+      revoke(request);
       pending.delete(readCookie(request, FLOW_COOKIE));
       redirect(response, url.pathname, [cookie(COOKIE, '', 0), cookie(FLOW_COOKIE, '', 0)]);
     },

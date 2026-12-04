@@ -135,6 +135,8 @@ export function initDb(dbPath: string = 'data/cbt-bot.db'): Database.Database {
       closing_question TEXT,
       say_instead_json TEXT,
       gratitude_count INTEGER DEFAULT 0,
+      gratitude_json TEXT,
+      thought_record_json TEXT,
       llm_provider TEXT,
       llm_model TEXT,
       created_at TEXT DEFAULT (datetime('now'))
@@ -177,7 +179,14 @@ export function initDb(dbPath: string = 'data/cbt-bot.db'): Database.Database {
     CREATE TABLE IF NOT EXISTS memory (
       id INTEGER PRIMARY KEY CHECK(id = 1),
       content TEXT NOT NULL DEFAULT '',
-      updated_at TEXT DEFAULT (datetime('now'))
+      updated_at TEXT DEFAULT (datetime('now')),
+      revision INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS memory_history (
+      revision INTEGER PRIMARY KEY,
+      content TEXT NOT NULL,
+      updated_at TEXT
     );
 
     CREATE TABLE IF NOT EXISTS daily_memory (
@@ -322,6 +331,7 @@ export function initDb(dbPath: string = 'data/cbt-bot.db'): Database.Database {
 
     CREATE INDEX IF NOT EXISTS idx_entries_date ON entries(date);
     CREATE INDEX IF NOT EXISTS idx_metrics_date ON metrics(date);
+    CREATE INDEX IF NOT EXISTS idx_metrics_entry_id ON metrics(entry_id);
     CREATE INDEX IF NOT EXISTS idx_reports_period ON reports(type, period_start);
     CREATE INDEX IF NOT EXISTS idx_thread_messages_thread ON thread_messages(thread_id);
     CREATE INDEX IF NOT EXISTS idx_daily_memory_date ON daily_memory(date);
@@ -334,6 +344,14 @@ export function initDb(dbPath: string = 'data/cbt-bot.db'): Database.Database {
     CREATE INDEX IF NOT EXISTS idx_morning_credits_verdict ON morning_credits(verdict);
     CREATE INDEX IF NOT EXISTS idx_morning_questions_date ON morning_questions(date);
   `);
+
+  // Upgrade databases created before structured reflection and memory history.
+  db.transaction(() => {
+    const hasColumn = db.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name = ?');
+    if (!hasColumn.get('analyses', 'gratitude_json')) db.exec('ALTER TABLE analyses ADD COLUMN gratitude_json TEXT');
+    if (!hasColumn.get('analyses', 'thought_record_json')) db.exec('ALTER TABLE analyses ADD COLUMN thought_record_json TEXT');
+    if (!hasColumn.get('memory', 'revision')) db.exec('ALTER TABLE memory ADD COLUMN revision INTEGER NOT NULL DEFAULT 0');
+  }).immediate();
 
   // Guard against double-counting: at most one experiment event per (experiment, entry).
   // NULL entry_id rows are exempt (SQLite treats NULLs as distinct in unique indexes).

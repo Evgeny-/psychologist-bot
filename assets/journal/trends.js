@@ -1,4 +1,4 @@
-import { api, dateFrom, dateSpan, enter, escape, fmt, head, plusDays } from './ui.js';
+import { api, dateFrom, dateSpan, enter, escape, fmt, pageTitle, plusDays } from './ui.js';
 import { count, t } from './i18n.js';
 import { bindTabs, checkbox, select, tabs } from './controls.js';
 
@@ -239,7 +239,7 @@ function drawPanel(panel, canvas, model, cursor, activePanel) {
 }
 
 export function renderTrends(region, overview) {
-  region.innerHTML = head(t('Trends'), t('Scores inferred from journal entries')) + `
+  region.innerHTML = pageTitle(t('Trends')) + `
     <div class="trend-controls">
       ${tabs('trend-range', t('Time range'), ranges.map(([key,label]) => [key,t(label)]), preferences.range, 'trend-contents')}
       <div class="trend-options">

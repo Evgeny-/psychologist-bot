@@ -31,8 +31,8 @@ export function timeStamp(value) {
   }).format(date);
 }
 
-export function head(title, subtitle = '') {
-  return `<header class="page-head"><div><h1>${escape(title)}</h1>${subtitle ? `<p class="subtitle">${escape(subtitle)}</p>` : ''}</div></header>`;
+export function pageTitle(title) {
+  return `<h1 class="visually-hidden">${escape(title)}</h1>`;
 }
 
 export function enter(element) {
@@ -44,14 +44,34 @@ export function enter(element) {
   }
 }
 
-export function plain(text) {
-  return `<div class="prose plain">${escape(text)}</div>`;
+function searchToken(value) {
+  return value.normalize('NFC').toLowerCase().replace(/ё/g, 'е').normalize('NFD')
+    .replace(/(\p{Script=Latin})\p{M}+/gu, '$1');
+}
+
+const TERM = /[\p{L}\p{M}\p{N}]+/gu;
+
+export function highlightText(text, query = '') {
+  if (!query) return escape(text);
+  const terms = new Set((query.match(TERM) || []).map(searchToken));
+  let html = '';
+  let offset = 0;
+  for (const word of text.matchAll(TERM)) {
+    if (!terms.has(searchToken(word[0]))) continue;
+    html += escape(text.slice(offset, word.index)) + '<mark>' + escape(word[0]) + '</mark>';
+    offset = word.index + word[0].length;
+  }
+  return html + escape(text.slice(offset));
+}
+
+export function plain(text, query = '') {
+  return `<div class="prose plain">${highlightText(text, query)}</div>`;
 }
 
 /** Display the subset the bot uses for headings, quotes, and emphasis. */
-export function formatted(text) {
+export function formatted(text, query = '') {
   const blocks = String(text).trim().split(/\n\s*\n/);
-  const inline = value => escape(value).replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  const inline = value => highlightText(value, query).replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
   return '<div class="prose">' + blocks.filter(Boolean).map(block => {
     const lines = block.split('\n').map(line => line.trimEnd());
     const heading = lines[0].match(/^#{1,6}\s+(.+)$/);
@@ -74,7 +94,9 @@ export async function api(path, body) {
   }
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
-    throw new Error(t(payload?.error || 'The journal could not load this view.'));
+    const error = new Error(t(payload?.error || 'The journal could not load this view.'));
+    error.status = response.status;
+    throw error;
   }
   return response.json();
 }

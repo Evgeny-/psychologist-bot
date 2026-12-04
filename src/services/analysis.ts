@@ -150,6 +150,10 @@ function sanitizeOrbitThemes(themes: unknown): string[] {
 function saveAnalysis(entryId: number, response: ParsedAnalysisResponse, llm: LLMProvider): ExtractedMetrics {
   const { parsed, freeform, metrics } = response;
   const orbitThemes = sanitizeOrbitThemes(parsed?.orbit_themes);
+  const gratitude = Array.isArray(parsed?.gratitude)
+    ? parsed.gratitude.filter(item => typeof item === 'string').map(item => item.trim()).filter(Boolean)
+    : [];
+  const thoughtRecord = parsed?.thought_record;
 
   queries.insertAnalysis({
     entry_id: entryId,
@@ -169,7 +173,10 @@ function saveAnalysis(entryId: number, response: ParsedAnalysisResponse, llm: LL
       const valid = validSayInstead(parsed);
       return valid ? JSON.stringify(valid) : undefined;
     })(),
-    gratitude_count: parsed?.gratitude_count ?? parsed?.gratitude?.length ?? 0,
+    gratitude_count: parsed?.gratitude_count ?? gratitude.length,
+    gratitude_json: gratitude.length ? JSON.stringify(gratitude) : undefined,
+    thought_record_json: thoughtRecord && typeof thoughtRecord === 'object' && !Array.isArray(thoughtRecord)
+      ? JSON.stringify(thoughtRecord) : undefined,
     llm_provider: llm.providerName,
     llm_model: llm.modelName,
   });

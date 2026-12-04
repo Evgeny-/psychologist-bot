@@ -61,6 +61,20 @@
 
 .icon-button { display: grid; place-items: center; width: 39px; height: 39px; border-radius: 50%; color: var(--muted) }
 .icon-button:hover { background: var(--panel); color: var(--text) }
+#preferences-trigger { border: 1px solid var(--line); background: var(--panel); border-radius: 11px }
+#preferences-trigger:hover, #preferences-trigger[aria-expanded="true"] { background: var(--inset); color: var(--text) }
+.preferences {
+  position: absolute; top: calc(100% + 8px); right: 0; width: 212px; padding: 5px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+  box-shadow: 0 12px 30px var(--segment-shadow), 0 2px 6px var(--shadow);
+}
+.preferences-row {
+  display: flex; width: 100%; min-height: 40px; align-items: center; justify-content: space-between;
+  gap: 8px; padding: 4px 9px; border-radius: 8px; font-size: 13px; text-align: start;
+}
+.preferences-row .icon { width: 16px; height: 16px; color: var(--muted) }
+.preferences-action:hover { background: var(--inset) }
+.preferences form { border-top: 1px solid var(--line); margin-top: 3px; padding-top: 3px }
 
 .segmented {
   display: flex; align-items: stretch; position: relative; isolation: isolate; width: max-content;

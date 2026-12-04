@@ -94,11 +94,11 @@ For voice replies:
 
 ## Web journal
 
-The journal runs in the bot’s Node process. It reads the same SQLite database through a read-only connection. The archive includes Telegram and imported entries, and Trends groups the bot’s saved scores by day, week, or month. Summaries and Memory show content the bot already saved. The interface starts in the configured bot language. The language control switches between English and Russian.
+The journal runs in the bot’s Node process. It reads the same SQLite database through a read-only connection. The archive includes Telegram and imported entries, and Trends groups the bot’s saved scores by day, week, or month. The owner can edit long-term memory through the bot’s database writer and reopen recent versions. Daily recaps remain read-only. The interface starts in the configured bot language. Preferences switches between English and Russian.
 
 **Model details** rebuilds the system prompt and messages on demand with the same prompt builders the bot uses. The reconstruction uses the current rules and saved context, so it can differ from the original request. The entry or conversation supplies the saved response. Opening this panel makes no model call and saves no prompt or response.
 
-Text search runs locally with SQLite FTS5. **Find related entries** uses the configured OpenAI key to embed the submitted phrase and compare it with vectors already stored by the bot.
+Text search runs locally with SQLite FTS5. **Find related entries** sends the submitted phrase to OpenAI to produce a vector, then compares it locally with vectors already stored by the bot.
 
 ### Enable Telegram sign-in
 

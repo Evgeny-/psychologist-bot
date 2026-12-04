@@ -2,7 +2,9 @@ import Database from 'better-sqlite3';
 import { readFileSync, readdirSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { config } from '../config.js';
-import { DB_PATH } from '../db/index.js';
+import { DB_PATH, queries } from '../db/index.js';
+import type { Queries } from '../db/queries.js';
+import { MEMORY_MAX_LENGTH } from '../prompts/memory.js';
 import { computeEntryVector, EMBEDDING_MODEL, scoreEntryVector } from '../services/similarity.js';
 import { logInfo, logWarn } from '../utils/logger.js';
 import { createPendingTelegramAuth, createTelegramAuth, type JournalAuth } from './auth.js';
@@ -61,22 +63,26 @@ function asQuery(value: unknown) {
   return value.trim();
 }
 
-async function smallJson(request: IncomingMessage): Promise<Record<string, unknown>> {
+async function smallJson(
+  request: IncomingMessage,
+  limit = 4_096,
+  tooLong = 'Your search is too long.',
+): Promise<Record<string, unknown>> {
   if (!request.headers['content-type']?.startsWith('application/json')) {
     request.resume();
     throw new HttpError(415, 'Expected JSON.');
   }
-  if (Number(request.headers['content-length']) > 4_096) {
+  if (Number(request.headers['content-length']) > limit) {
     request.resume();
-    throw new HttpError(413, 'Your search is too long.');
+    throw new HttpError(413, tooLong);
   }
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false }) as AsyncIterable<Buffer>) {
     size += chunk.length;
-    if (size > 4_096) {
+    if (size > limit) {
       request.resume();
-      throw new HttpError(413, 'Your search is too long.');
+      throw new HttpError(413, tooLong);
     }
     chunks.push(chunk);
   }
@@ -113,7 +119,7 @@ function json(response: ServerResponse, value: unknown, status = 200) {
 
 function loadAssets() {
   const buffers = new Map<string, { type: string; body: Buffer }>();
-  const filenames = ['index.html', 'login.html', 'journal.css', 'controls.css', 'app.js', 'trends.js', 'ui.js', 'controls.js', 'i18n.js', 'login.js', 'logo.png'];
+  const filenames = ['index.html', 'login.html', 'journal.css', 'controls.css', 'app.js', 'trends.js', 'ui.js', 'controls.js', 'i18n.js', 'login.js', 'insights.js', 'memory.js', 'logo.png'];
   const fonts = readdirSync(new URL('fonts/', ASSET_DIR)).filter(file => file.endsWith('.woff2'));
   for (const file of [...filenames, ...fonts.map(font => `fonts/${font}`)]) {
     const extension = file.slice(file.lastIndexOf('.'));
@@ -126,7 +132,12 @@ function loadAssets() {
   return buffers;
 }
 
-export function createJournalServer(url: URL, store: JournalData, auth: JournalAuth): Server {
+export function createJournalServer(
+  url: URL,
+  store: JournalData,
+  auth: JournalAuth,
+  memoryWriter?: Pick<Queries, 'setMemory'>,
+): Server {
   const assets = loadAssets();
   let lastRelated = 0;
 
@@ -191,6 +202,27 @@ export function createJournalServer(url: URL, store: JournalData, auth: JournalA
       return json(response, store.dailyMetrics(from, to));
     }
     if (method === 'GET' && route === 'api/memory') return json(response, store.memory());
+    if (method === 'POST' && route === 'api/memory') {
+      if (!memoryWriter) throw new HttpError(503, 'Memory editing is unavailable.');
+      const body = await smallJson(request, 65_536, 'Memory is too long.');
+      const { content, revision } = body;
+      if (typeof content !== 'string') throw new HttpError(400, 'Enter memory as text.');
+      if (content.length > MEMORY_MAX_LENGTH) throw new HttpError(400, 'Memory is too long.');
+      if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0) {
+        throw new HttpError(400, 'Choose a valid memory revision.');
+      }
+      if (!memoryWriter.setMemory(content, revision)) {
+        throw new HttpError(409, 'Memory changed while you were editing.');
+      }
+      return json(response, store.memory());
+    }
+    const previousRevision = route.match(/^api\/memory\/history\/(\d{1,9})$/)?.[1];
+    if (method === 'GET' && previousRevision !== undefined) {
+      const version = store.pastMemory(Number(previousRevision));
+      if (!version) throw new HttpError(404, 'Memory version not found.');
+      return json(response, version);
+    }
+
 
     const entryId = route.match(/^api\/entries\/(\d{1,9})$/)?.[1];
     if (method === 'GET' && entryId) {
@@ -283,7 +315,7 @@ export async function startConfiguredJournal() {
     const auth = id && secret && owner ? createTelegramAuth(url, id, secret, owner) : createPendingTelegramAuth(url);
     if (!id || !secret || !owner) logWarn('journal.telegram_setup_pending');
     database = new Database(DB_PATH, { readonly: true, fileMustExist: true });
-    const server = createJournalServer(url, new JournalData(database), auth);
+    const server = createJournalServer(url, new JournalData(database), auth, queries);
     server.once('close', () => database?.close());
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);

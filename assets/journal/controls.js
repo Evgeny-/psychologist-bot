@@ -7,6 +7,10 @@ const icons = {
   text: '<path d="M6 4h8l4 4v12H6zM9 12h6m-6 4h6m-1-12v4h4"/>',
   moon: '<path d="M20.9 13.35A9 9 0 1 1 10.65 3.1a7 7 0 0 0 10.25 10.25Z"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4m0-14.2-1.4 1.4M6.3 17.7l-1.4 1.4"/>',
+  sunrise: '<path d="M3 19h18M5 22h14M8 16a4 4 0 0 1 8 0M3 13l1.5 1M21 13l-1.5 1M12 10V3m-3 3 3-3 3 3"/>',
+  sunset: '<path d="M3 19h18M5 22h14M8 16a4 4 0 0 1 8 0M3 13l1.5 1M21 13l-1.5 1M12 3v7m-3-3 3 3 3-3"/>',
+  sliders: '<path d="M4 7h6m4 0h6M4 17h10m4 0h2"/><circle cx="12" cy="7" r="2"/><circle cx="16" cy="17" r="2"/>',
+  logout: '<path d="M10 5H5v14h5m5-12 5 5-5 5m5-5H9"/>',
   chevron: '<path d="m9 6 6 6-6 6"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
   check: '<path d="m5 12 4 4L19 6"/>',
@@ -171,7 +175,10 @@ class JournalSelect extends HTMLElement {
   handleKey(event) {
     const key = event.key;
     if (key === 'Escape' || key === 'Tab') {
-      if (this.open) this.close();
+      if (this.open) {
+        this.close();
+        if (key === 'Escape') event.preventDefault();
+      }
       return;
     }
     const last = this.options.length - 1;
@@ -213,11 +220,33 @@ export function bindLanguage(slot, lang, label, onChange) {
   slot.querySelector('#language').addEventListener('change', event => onChange(event.target.value));
 }
 
+export function bindPreferences(trigger, panel) {
+  function show(open) {
+    trigger.setAttribute('aria-expanded', String(open));
+    panel.hidden = !open;
+  }
+  trigger.innerHTML = icon('sliders');
+  panel.querySelector('#signout').insertAdjacentHTML('beforeend', icon('logout'));
+  trigger.addEventListener('click', () => show(panel.hidden));
+  document.addEventListener('pointerdown', event => {
+    if (!panel.hidden && !panel.contains(event.target) && !trigger.contains(event.target)) show(false);
+  });
+  document.addEventListener('focusin', event => {
+    if (!panel.hidden && !panel.contains(event.target) && event.target !== trigger) show(false);
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || event.defaultPrevented || panel.hidden) return;
+    show(false);
+    trigger.focus();
+  });
+}
+
 export function bindTheme(button, onChange = () => {}) {
   function sync() {
     const dark = document.documentElement.dataset.theme === 'dark';
-    button.innerHTML = icon(dark ? 'sun' : 'moon');
     const label = t(dark ? 'Switch to light appearance' : 'Switch to dark appearance');
+    const text = button.classList.contains('preferences-action') ? `<span>${escape(t(dark ? 'Light appearance' : 'Dark appearance'))}</span>` : '';
+    button.innerHTML = text + icon(dark ? 'sun' : 'moon');
     button.setAttribute('aria-label', label);
     button.title = label;
   }

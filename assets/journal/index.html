@@ -20,9 +20,12 @@
         <a href="#memory" data-route="memory" data-i18n="Memory">Memory</a>
       </nav>
       <div class="header-actions">
-        <div id="language-slot"></div>
-        <button id="theme" class="icon-button" type="button" aria-label="Switch to dark appearance"></button>
-        <form action="./auth/logout" method="post"><button class="quiet-button signout" type="submit" data-i18n="Sign out">Sign out</button></form>
+        <button id="preferences-trigger" class="icon-button" type="button" aria-label="Preferences" data-i18n-label="Preferences" aria-expanded="false" aria-controls="preferences"></button>
+        <div id="preferences" class="preferences" hidden>
+          <div class="preferences-row"><span data-i18n="Language">Language</span><div id="language-slot"></div></div>
+          <button id="theme" class="preferences-row preferences-action" type="button"></button>
+          <form action="./auth/logout" method="post"><button class="preferences-row preferences-action" id="signout" type="submit"><span data-i18n="Sign out">Sign out</span></button></form>
+        </div>
       </div>
     </header>
     <main class="content" id="view"><p class="status-text" role="status" data-i18n="Opening journal…">Opening journal…</p></main>

@@ -1,5 +1,7 @@
 import type Database from 'better-sqlite3';
-import { Queries, type EntryRow, type MetricsRow } from '../db/queries.js';
+import { Queries, type AnalysisRow, type EntryRow, type MetricsRow } from '../db/queries.js';
+import { MEMORY_MAX_LENGTH } from '../prompts/memory.js';
+import { ORBIT_THEMES } from '../prompts/orbits.js';
 import { formatDateLocal, todayLocal } from '../utils/date.js';
 import { buildAnalysisSystemPrompt, buildUserPromptWithContext } from '../services/analysis.js';
 import { buildThreadPrompt } from '../services/chat.js';
@@ -19,10 +21,12 @@ type SourceEntry = EntryRow & { source: string };
 type EntryPreview = Pick<EntryRow, 'id' | 'date' | 'type' | 'local_time' | 'duration_seconds'> & {
   source: string;
   excerpt: string;
+  mood: number | null;
 };
 
 const PAGE_SIZE = 25;
-const ENTRY_FIELDS = 'e.id, e.date, e.type, e.source, e.local_time, e.duration_seconds';
+const ENTRY_FIELDS = `e.id, e.date, e.type, e.source, e.local_time, e.duration_seconds,
+  (SELECT AVG(m.mood) FROM metrics m WHERE m.entry_id = e.id) AS mood`;
 const FILTER = "e.date BETWEEN @from AND @to AND (@source = 'all' OR e.source = @source)";
 const ORDER = "e.date DESC, COALESCE(e.local_time, '') DESC, e.id DESC";
 const BODY = "COALESCE(NULLIF(TRIM(e.transcript), ''), NULLIF(TRIM(e.raw_text), ''), '')";
@@ -46,6 +50,62 @@ function previewPage<T>(rows: T[], offset: number) {
   return { rows: rows.slice(0, PAGE_SIZE), next: rows.length > PAGE_SIZE ? offset + PAGE_SIZE : null };
 }
 
+function decode(value: string | null): unknown {
+  if (!value) return null;
+  try {
+    return JSON.parse(value) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+function strings(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string' && !!item.trim()) : [];
+}
+
+function record(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function savedReflection(row: AnalysisRow) {
+  const rawDistortions = decode(row.distortions_json);
+  const distortions = Array.isArray(rawDistortions) ? rawDistortions.map(item => {
+    const itemFields = record(item);
+    return { type: text(itemFields.type), quote: text(itemFields.quote), reframe: text(itemFields.reframe) };
+  }).filter(item => item.type || item.quote || item.reframe) : [];
+  const themes = new Set(strings(decode(row.orbit_themes_json)));
+  const thought = record(decode(row.thought_record_json));
+  const alternative = record(decode(row.say_instead_json));
+  return {
+    text: row.analysis_text,
+    provider: row.llm_provider,
+    model: row.llm_model,
+    details: {
+      sentiment: row.sentiment,
+      emotions: strings(decode(row.emotions_json)),
+      triggers: strings(decode(row.triggers_json)),
+      wins: strings(decode(row.wins_json)),
+      gratitude: strings(decode(row.gratitude_json)),
+      gratitudeCount: row.gratitude_count ?? 0,
+      topics: strings(decode(row.topics_json)),
+      actions: strings(decode(row.action_items_json)),
+      recurringThemes: ORBIT_THEMES.filter(theme => themes.has(theme.key)).map(theme => theme.label),
+      distortions,
+      thought: {
+        text: text(thought.thought), distortion: text(thought.distortion),
+        evidenceFor: strings(thought.evidence_for), evidenceAgainst: strings(thought.evidence_against),
+        alternative: text(thought.alternative), question: text(thought.belief_question),
+      },
+      sayInstead: { quote: text(alternative.quote), text: text(alternative.say) },
+      question: row.closing_question,
+    },
+  };
+}
+
 /** A read-only connection to the bot database. The text index lives in SQLite's temporary schema. */
 export class JournalData {
   private queries: Queries;
@@ -56,7 +116,7 @@ export class JournalData {
   }
 
   overview() {
-    const archive = this.db.prepare('SELECT COUNT(*) AS count, MIN(date) AS first, MAX(date) AS last FROM entries').get();
+    const archive = this.db.prepare('SELECT MIN(date) AS first, MAX(date) AS last FROM entries').get();
     const firstMetric = this.db.prepare(`
       SELECT MIN(date) AS date FROM metrics WHERE COALESCE(${METRICS.join(',')}) IS NOT NULL
     `).get() as { date: string | null };
@@ -88,9 +148,8 @@ export class JournalData {
     return {
       id, date: row.date, type: row.type, source: row.source, time: row.local_time,
       duration: row.duration_seconds, text: row.transcript?.trim() || row.raw_text?.trim() || '',
-      reflections: reflections.map(({ analysis_text, llm_provider, llm_model }) => ({
-        text: analysis_text, provider: llm_provider, model: llm_model,
-      })),
+      reflections: reflections.map(savedReflection),
+      credits: this.db.prepare('SELECT text FROM credits WHERE entry_id = ? ORDER BY id').pluck().all(id) as string[],
       conversation: thread.map(({ id, role, content, created_at, llm_provider, llm_model }) => ({
         id, role, text: content, createdAt: created_at, provider: llm_provider, model: llm_model,
       })),
@@ -123,9 +182,7 @@ export class JournalData {
     const vector = embedding ? decodeEntryVector(embedding.vector) : null;
     const systemPrompt = buildAnalysisSystemPrompt(entry.date, this.queries);
     const contextualText = await buildUserPromptWithContext(text, entry.date, id, vector, this.queries);
-    const responses = this.queries.getAnalysesByEntryIds([id]).map(item => ({
-      text: item.analysis_text, provider: item.llm_provider, model: item.llm_model,
-    }));
+    const responses = this.queries.getAnalysesByEntryIds([id]).map(savedReflection);
     return { systemPrompt, messages: [{ role: 'user', content: contextualText }], responses };
   }
 
@@ -179,9 +236,15 @@ export class JournalData {
 
   memory() {
     return {
-      longTerm: this.db.prepare('SELECT content, updated_at AS updatedAt FROM memory WHERE id = 1').get() ?? null,
+      longTerm: this.queries.getMemoryRevision(),
+      history: this.queries.getMemoryHistory(),
+      maxLength: MEMORY_MAX_LENGTH,
       recent: this.db.prepare('SELECT date, summary FROM daily_memory ORDER BY date DESC LIMIT 1').get() ?? null,
     };
+  }
+
+  pastMemory(revision: number) {
+    return this.queries.getPastMemory(revision);
   }
 
   search(filter: EntryFilter, rawQuery: string, offset: number) {

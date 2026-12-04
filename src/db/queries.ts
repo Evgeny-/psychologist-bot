@@ -24,10 +24,21 @@ export interface AnalysisRow {
   emotions_json: string | null;
   triggers_json: string | null;
   wins_json: string | null;
-  gratitude_count: number;
+  orbit_themes_json: string | null;
+  closing_question: string | null;
+  say_instead_json: string | null;
+  gratitude_count: number | null;
+  gratitude_json: string | null;
+  thought_record_json: string | null;
   llm_provider: string | null;
   llm_model: string | null;
   created_at: string;
+}
+
+export interface MemoryRevision {
+  revision: number;
+  content: string;
+  updatedAt: string | null;
 }
 
 export interface MetricsRow {
@@ -164,12 +175,16 @@ export class Queries {
     closing_question?: string;
     say_instead_json?: string;
     gratitude_count?: number;
+    gratitude_json?: string;
+    thought_record_json?: string;
     llm_provider?: string;
     llm_model?: string;
   }): number {
     const stmt = this.db.prepare(`
-      INSERT INTO analyses (entry_id, analysis_text, sentiment, distortions_json, topics_json, action_items_json, emotions_json, triggers_json, wins_json, orbit_themes_json, closing_question, say_instead_json, gratitude_count, llm_provider, llm_model)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO analyses (entry_id, analysis_text, sentiment, distortions_json, topics_json, action_items_json,
+        emotions_json, triggers_json, wins_json, orbit_themes_json, closing_question, say_instead_json,
+        gratitude_count, gratitude_json, thought_record_json, llm_provider, llm_model)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const result = stmt.run(
       analysis.entry_id,
@@ -185,6 +200,8 @@ export class Queries {
       analysis.closing_question ?? null,
       analysis.say_instead_json ?? null,
       analysis.gratitude_count ?? 0,
+      analysis.gratitude_json ?? null,
+      analysis.thought_record_json ?? null,
       analysis.llm_provider ?? null,
       analysis.llm_model ?? null,
     );
@@ -423,13 +440,42 @@ export class Queries {
     }>;
   }
 
-  getMemory(): string {
-    const row = this.db.prepare('SELECT content FROM memory WHERE id = 1').get() as { content: string } | undefined;
-    return row?.content ?? '';
+  getMemoryRevision(): MemoryRevision {
+    const row = this.db.prepare('SELECT revision, content, updated_at AS updatedAt FROM memory WHERE id = 1').get() as
+      MemoryRevision | undefined;
+    return row ?? { revision: 0, content: '', updatedAt: null };
   }
 
-  setMemory(content: string): void {
-    this.db.prepare('UPDATE memory SET content = ?, updated_at = datetime(\'now\') WHERE id = 1').run(content);
+  getMemory(): string {
+    return this.getMemoryRevision().content;
+  }
+
+  setMemory(content: string, expectedRevision?: number): boolean {
+    const update = this.db.transaction(() => {
+      const current = this.getMemoryRevision();
+      if (expectedRevision !== undefined && current.revision !== expectedRevision) return false;
+      if (content === current.content) return true;
+      this.db.prepare(`
+        INSERT INTO memory_history (revision, content, updated_at) VALUES (?, ?, ?)
+      `).run(current.revision, current.content, current.updatedAt);
+      this.db.prepare(`
+        UPDATE memory SET content = ?, updated_at = datetime('now'), revision = revision + 1 WHERE id = 1
+      `).run(content);
+      return true;
+    });
+    return update.immediate();
+  }
+
+  getMemoryHistory(): Omit<MemoryRevision, 'content'>[] {
+    return this.db.prepare(`
+      SELECT revision, updated_at AS updatedAt FROM memory_history ORDER BY revision DESC LIMIT 20
+    `).all() as Omit<MemoryRevision, 'content'>[];
+  }
+
+  getPastMemory(revision: number): MemoryRevision | undefined {
+    return this.db.prepare(`
+      SELECT revision, content, updated_at AS updatedAt FROM memory_history WHERE revision = ?
+    `).get(revision) as MemoryRevision | undefined;
   }
 
   getDailyMemoryByDateRange(start: string, end: string): DailyMemoryRow[] {

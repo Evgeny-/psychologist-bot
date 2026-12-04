@@ -1,6 +1,8 @@
-import { api, dateFrom, dateSpan, enter, escape, fmt, formatted, head, isoFrom, plain, timeStamp } from './ui.js';
-import { currentLanguage, count as formatCount, setLanguage, t } from './i18n.js';
-import { bindLanguage, bindTabs, bindTheme, icon, navigationLink, select, tabs, updateIndicator } from './controls.js';
+import { api, dateFrom, dateSpan, enter, escape, fmt, formatted, highlightText, isoFrom, pageTitle, plain, timeStamp } from './ui.js';
+import { currentLanguage, count as formatCount, locale, setLanguage, t } from './i18n.js';
+import { bindLanguage, bindPreferences, bindTabs, bindTheme, icon, navigationLink, select, tabs, updateIndicator } from './controls.js';
+import { extractedDetails } from './insights.js';
+import { renderMemory } from './memory.js';
 import { renderTrends } from './trends.js';
 
 const view = document.querySelector('#view');
@@ -39,13 +41,6 @@ function dateSelection() {
   return archive.from === archive.to ? fmt(archive.from) : dateSpan(archive.from, archive.to);
 }
 
-function archiveTitle() {
-  const { count, first, last } = overview.archive;
-  const years = first && last ? [first.slice(0, 4), last.slice(0, 4)] : [];
-  const yearsLabel = years.length ? ' · ' + (years[0] === years[1] ? years[0] : years.join('–')) : '';
-  return formatCount('entries', count) + yearsLabel;
-}
-
 function calendarMarkup(rows, year) {
   const counts = new Map(rows.map(row => [row.date, row.count]));
   const first = dateFrom(`${year}-01-01`);
@@ -73,14 +68,14 @@ function calendarMarkup(rows, year) {
     const label = `${fmt(iso)} · ${formatCount('entries', count)}`;
     const selected = iso === archive.from && iso === archive.to;
     return `<button class="cell" style="${grid}" data-date="${iso}" data-level="${Math.min(3, count)}"
-      aria-label="${label}" title="${label}" aria-pressed="${selected}" tabindex="${iso === active ? 0 : -1}"></button>`;
+      aria-label="${escape(label)}" aria-pressed="${selected}" tabindex="${iso === active ? 0 : -1}"></button>`;
   }).join('');
   const oldest = Number(firstDate?.slice(0, 4) || today.slice(0, 4));
   const recent = Math.max(Number(today.slice(0, 4)), oldest);
   const years = Array.from({ length:recent - oldest + 1 }, (_, index) => recent - index);
   return `<section class="activity" aria-labelledby="activity-title">
     <div class="section-head activity-heading">
-      <div><h2 id="activity-title">${t('Entry activity')}</h2><p class="subtitle">${t('{count} with entries in {year}', { count:formatCount('days', counts.size), year })}</p></div>
+      <h2 id="activity-title">${t('Entry activity')}</h2>
       <div class="filter-bar calendar-tools">
         <label class="jump"><span>${t('Jump to date')}</span><input type="date" id="jump" min="${firstDate || today}" max="${today}" value="${archive.from === archive.to ? archive.from : ''}" aria-label="${t('Jump to date')}"></label>
         ${select('year',t('Activity year'),years.map(item => [item, item]),year)}
@@ -88,40 +83,57 @@ function calendarMarkup(rows, year) {
     </div>
     <div class="calendar-scroll"><div class="calendar" role="group" aria-label="${t('Activity by day. Use arrow keys to browse dates.')}" style="--weeks:${weeks}">${months}${weekdays}${cells}</div></div>
     <div class="activity-foot"><span>${t('Select a day to see its entries')}</span><div class="legend" aria-label="${t('From no entries to three or more')}"><span>${t('Fewer')}</span><span class="cell"></span><span class="cell" data-level="1"></span><span class="cell" data-level="2"></span><span class="cell" data-level="3"></span><span>${t('More')}</span></div></div>
+    <div class="calendar-tooltip" aria-hidden="true" hidden></div>
   </section>`;
+}
+
+function bindCalendarTooltip(activity) {
+  const scroller = activity.querySelector('.calendar-scroll');
+  const tooltip = activity.querySelector('.calendar-tooltip');
+  const hide = () => { tooltip.hidden = true; };
+  function show(event) {
+    const cell = event.target.closest('button[data-date]');
+    if (!cell) return;
+    tooltip.textContent = cell.getAttribute('aria-label');
+    tooltip.hidden = false;
+    const area = activity.getBoundingClientRect();
+    const rect = cell.getBoundingClientRect();
+    const centered = rect.left - area.left + (rect.width - tooltip.offsetWidth) / 2;
+    tooltip.style.left = Math.max(6, Math.min(centered, area.width - 6 - tooltip.offsetWidth)) + 'px';
+    tooltip.style.top = (rect.top - area.top - tooltip.offsetHeight - 7) + 'px';
+  }
+  scroller.addEventListener('pointerover', show);
+  scroller.addEventListener('pointerout', hide);
+  scroller.addEventListener('focusin', show);
+  scroller.addEventListener('focusout', hide);
+  scroller.addEventListener('scroll', hide, { passive:true });
+  scroller.addEventListener('keydown', event => { if (event.key === 'Escape') hide(); });
 }
 
 function entryType(item) {
   return item.type.includes('voice') ? 'Voice' : item.source === 'archive' ? 'Imported' : 'Text';
 }
 
-function highlight(text, query) {
-  if (!query) return escape(text);
-  const terms = [...new Set(query.toLowerCase().replace(/ё/g, 'е').match(/[\p{L}\p{M}\p{N}]+/gu) || [])];
-  if (!terms.length) return escape(text);
-  const normalize = value => value.toLowerCase().replace(/ё/g, 'е');
-  const pattern = new RegExp(terms.sort((a, b) => b.length - a.length).join('|'), 'gu');
-  const normalized = normalize(text);
-  // Some Unicode lowercasing expands a character. Keep the original excerpt intact in this case.
-  if (normalized.length !== text.length) return escape(text);
-  let html = '';
-  let offset = 0;
-  for (const match of normalized.matchAll(pattern)) {
-    html += escape(text.slice(offset, match.index)) + '<mark>' + escape(text.slice(match.index, match.index + match[0].length)) + '</mark>';
-    offset = match.index + match[0].length;
-  }
-  return html + escape(text.slice(offset));
+function timeIcon(localTime) {
+  const match = /^([01]\d|2[0-3]):[0-5]\d/.exec(localTime || '');
+  if (!match) return '';
+  const hour = Number(match[1]);
+  const [symbol, description] = hour < 5 ? ['moon', 'Night'] : hour < 12 ? ['sunrise', 'Morning']
+    : hour < 18 ? ['sun', 'Afternoon'] : ['sunset', 'Evening'];
+  return `<span class="time-of-day" role="img" aria-label="${t(description)}" title="${t(description)}">${icon(symbol)}</span>`;
 }
 
 function entryRow(item, query = '') {
   const type = entryType(item);
   const excerpt = item.excerpt || (type === 'Voice' ? 'Transcript unavailable' : 'Text unavailable');
-  const time = item.local_time ? ' · ' + escape(item.local_time) : '';
+  const time = item.local_time ? `<span class="entry-time">${timeIcon(item.local_time)}${escape(item.local_time)}</span>` : '';
+  const mood = item.mood == null ? '' : `<span class="entry-score">${t('Mood')} ${item.mood.toLocaleString(locale(), { maximumFractionDigits:1 })}</span>`;
   const date = fmt(item.date, item.date.startsWith(overview.today.slice(0, 4)) ? dateOnly : undefined);
   const section = item.passage === 'reflection' ? 'reflection' : 'transcript';
   return `<button type="button" class="entry" data-entry="${item.id}" data-section="${section}" aria-current="${archive.selected === item.id}">
-    <span class="meta"><time datetime="${item.date}">${date}</time><span class="entry-type">${icon(type === 'Voice' ? 'voice' : 'text')}${t(type)}${time}</span></span>
-    <span class="entry-excerpt">${highlight(item.excerpt ? excerpt : t(excerpt), query)}</span>
+    <span class="meta entry-meta"><span class="entry-date"><time datetime="${item.date}">${date}</time>${mood}</span>
+      <span class="entry-type">${icon(type === 'Voice' ? 'voice' : 'text')}${t(type)}${time}</span></span>
+    <span class="entry-excerpt">${highlightText(item.excerpt ? excerpt : t(excerpt), query)}</span>
     ${section === 'reflection' ? `<span class="match-source">${t('Reflection')}</span>` : ''}
   </button>`;
 }
@@ -130,7 +142,7 @@ function modelName(item) {
   return [item.provider, item.model].filter(Boolean).map(escape).join(' · ');
 }
 
-function readerMarkup(entry) {
+function readerMarkup(entry, query) {
   const type = entryType(entry);
   const label = type === 'Voice' ? 'Transcript' : 'Entry';
   const date = fmt(entry.date, { weekday:'long', day:'numeric', month:'long', year:'numeric' });
@@ -138,16 +150,18 @@ function readerMarkup(entry) {
   const reflection = entry.reflections.length ? `
     <section class="entry-section" aria-labelledby="reflection">
       <h3 id="reflection" tabindex="-1">${t(entry.reflections.length === 1 ? 'Reflection' : 'Reflections')}</h3>
-      ${entry.reflections.map(item => `<div class="reflection">${modelName(item) ? `<p class="meta">${modelName(item)}</p>` : ''}${formatted(item.text)}</div>`).join('')}
+      ${entry.reflections.map(item => `<div class="reflection">${modelName(item) ? `<p class="meta">${modelName(item)}</p>` : ''}${formatted(item.text, query)}${extractedDetails(item.details)}</div>`).join('')}
     </section>` : '';
   const conversation = entry.conversation.length ? `
     <section class="entry-section" aria-labelledby="conversation-title">
       <h3 id="conversation-title">${t('Conversation')}</h3>
       <div class="conversation">${entry.conversation.map(item => `<div class="message ${item.role === 'user' ? 'message-you' : 'message-bot'}">
         <p class="message-meta"><strong>${t(item.role === 'user' ? 'You' : 'Journal bot')}</strong>
-          <span>${escape(timeStamp(item.createdAt))}</span></p>${item.role === 'user' ? plain(item.text) : formatted(item.text)}
+          <span>${escape(timeStamp(item.createdAt))}</span></p>${item.role === 'user' ? plain(item.text, query) : formatted(item.text, query)}
       </div>`).join('')}</div>
     </section>` : '';
+  const credits = entry.credits.length ? `<section class="entry-section"><h3>${t('Recognition from others')}</h3>
+    <ul class="signal-list">${entry.credits.map(value => `<li>${escape(value)}</li>`).join('')}</ul></section>` : '';
   const samples = entry.metrics.flatMap(values => Object.entries(values).filter(([, value]) => value != null));
   const scores = samples.length ? `<section class="entry-section"><h3>${t('Scores')}</h3><dl class="entry-scores">
     ${samples.map(([key, value]) => `<div><dt>${t(metricNames[key])}</dt><dd>${value}<span> / 10</span></dd></div>`).join('')}
@@ -170,16 +184,16 @@ function readerMarkup(entry) {
     </header>
     <section class="entry-section first-section" aria-labelledby="transcript">
       <h3 id="transcript" tabindex="-1">${t(label)}</h3>
-      ${entry.text ? plain(entry.text) : status(type === 'Voice' ? 'Transcript unavailable.' : 'Text unavailable.')}
+      ${entry.text ? plain(entry.text, query) : status(type === 'Voice' ? 'Transcript unavailable.' : 'Text unavailable.')}
     </section>
-    ${reflection}${conversation}${scores}${technical}
+    ${reflection}${credits}${conversation}${scores}${technical}
   </article>`;
 }
 
 async function renderArchive(region) {
   archive.year ??= Number((overview.archive.last || overview.today).slice(0, 4));
   const body = document.createElement('section');
-  body.innerHTML = head(t('Archive'), archiveTitle()) + `
+  body.innerHTML = pageTitle(t('Archive')) + `
     <form class="search" id="archive-search">
       ${icon('search')}<input type="search" name="query" maxlength="280" aria-label="${t('Search entries')}"
         value="${escape(archive.query)}" placeholder="${t('Search transcripts and reflections…')}" autocomplete="off">
@@ -220,7 +234,7 @@ async function renderArchive(region) {
       <button class="quiet-button" type="button" data-related ${relatedLoading ? 'disabled' : ''}>
         ${t(relatedLoading ? 'Finding related entries…' : relatedRows ? 'Hide related entries' : 'Find related entries')}
       </button>
-      <p>${t('Related search sends the phrase you entered to OpenAI.')}</p>
+      <p>${t('Text search runs in SQLite. For related entries, OpenAI turns only this phrase into a search vector.')}</p>
     </div>${relatedError ? status(relatedError, 'alert') : ''}`;
   }
 
@@ -239,6 +253,7 @@ async function renderArchive(region) {
       if (archive.calendarYear === archive.year && previousPosition !== undefined) scroller.scrollLeft = previousPosition;
       else if (String(archive.year) === overview.today.slice(0, 4)) scroller.scrollLeft = scroller.scrollWidth;
       archive.calendarYear = archive.year;
+      bindCalendarTooltip(context.querySelector('.activity'));
     } catch (error) {
       if (body.isConnected && activityId === issue) context.innerHTML = status(error.message, 'alert');
     }
@@ -278,7 +293,7 @@ async function renderArchive(region) {
     try {
       const entry = await api('entries/' + id);
       if (!body.isConnected || readerId !== issue) return;
-      reader.innerHTML = readerMarkup(entry);
+      reader.innerHTML = readerMarkup(entry, archive.query);
       enter(reader.firstElementChild);
       if (detail.user && (mobile.matches || detail.section === 'reflection')) {
         const reflection = detail.section === 'reflection' ? reader.querySelector('#reflection') : null;
@@ -463,7 +478,7 @@ async function renderArchive(region) {
           ${result.messages.map(message => `<div class="model-message"><p class="meta">${t(message.role === 'user' ? 'User' : 'Assistant')}</p>${codeBlock(message.content)}</div>`).join('')}
         </section>
         <section class="model-block"><h3>${t('Saved response')}</h3>
-          ${result.responses.length ? result.responses.map(item => `<div class="reflection"><p class="meta">${modelName(item)}</p>${formatted(item.text)}</div>`).join('') :
+          ${result.responses.length ? result.responses.map(item => `<div class="reflection"><p class="meta">${modelName(item)}</p>${formatted(item.text)}${extractedDetails(item.details)}</div>`).join('') :
           `<p class="subtitle">${t('There is no saved response for this request.')}</p>`}
         </section>`;
     } catch (error) {
@@ -493,7 +508,7 @@ async function renderArchive(region) {
 }
 
 async function renderSummaries(region) {
-  region.innerHTML = head(t('Summaries'), t('Saved daily recaps and longer reflections from the bot')) +
+  region.innerHTML = pageTitle(t('Summaries')) +
     tabs('summary-period', t('Summary period'), localized(kinds), summaryKind, 'summary-panel') +
     `<div id="summary-panel" role="tabpanel" aria-labelledby="summary-period-${summaryKind}"></div>`;
   const panel = region.querySelector('#summary-panel');
@@ -584,27 +599,6 @@ async function renderSummaries(region) {
   await load();
 }
 
-async function renderMemory(region) {
-  region.innerHTML = head(t('Memory'), t('Context the bot carries into future entries')) + '<div id="memory-data"></div>';
-  const content = region.querySelector('#memory-data');
-  content.innerHTML = status('Loading memory…');
-  try {
-    const { longTerm, recent } = await api('memory');
-    if (!region.isConnected) return;
-    content.innerHTML = `<section class="text-panel"><h2>${t('Long-term memory')}</h2>
-      ${longTerm?.content ? `<p class="meta">${escape(t('Updated {date}', {date:timeStamp(longTerm.updatedAt)}))}</p>${formatted(longTerm.content)}` : status('Long-term memory is empty.')}
-    </section>
-    <section class="text-panel"><h2>${t('Latest daily recap')}</h2>
-      ${recent ? `<p class="meta">${fmt(recent.date)}</p>${formatted(recent.summary)}
-        ${navigationLink('#summaries',t('Open daily summaries'),'id="daily-summaries"')}` : status('No daily recap has been saved.')}
-    </section>`;
-    content.querySelector('#daily-summaries')?.addEventListener('click', () => { summaryKind = 'daily'; });
-    enter(content);
-  } catch (error) {
-    if (region.isConnected) content.innerHTML = errorPanel(error);
-  }
-}
-
 async function render() {
   const issue = ++tabSequence;
   const page = route();
@@ -628,7 +622,7 @@ async function render() {
   if (issue !== tabSequence) return;
   if (page === 'archive') await renderArchive(region);
   if (page === 'summaries') await renderSummaries(region);
-  if (page === 'memory') await renderMemory(region);
+  if (page === 'memory') await renderMemory(region, () => { summaryKind = 'daily'; });
   if (page === 'trends') activeChartCleanup = renderTrends(region, overview);
 }
 
@@ -644,6 +638,7 @@ function languageMenu() {
 }
 
 const syncTheme = bindTheme(document.querySelector('#theme'), () => window.dispatchEvent(new Event('journal-theme')));
+bindPreferences(document.querySelector('#preferences-trigger'), document.querySelector('#preferences'));
 view.addEventListener('click', event => {
   if (!overview && event.target.closest('[data-retry]')) void render();
 });

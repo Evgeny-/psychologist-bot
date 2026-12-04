@@ -722,7 +722,7 @@ async function updateMemoryFromReport(api: Api, chatId: number): Promise<void> {
   }
 
   const latestReport = reports[reports.length - 1];
-  const currentMemory = queries.getMemory();
+  const { content: currentMemory, revision } = queries.getMemoryRevision();
 
   const systemPrompt = getMemoryUpdatePrompt(config.language);
   const userPrompt = config.language === 'ru'
@@ -735,7 +735,10 @@ async function updateMemoryFromReport(api: Api, chatId: number): Promise<void> {
   const newMemory = result.text.trim().slice(0, MEMORY_MAX_LENGTH);
 
   if (newMemory) {
-    queries.setMemory(newMemory);
+    if (!queries.setMemory(newMemory, revision)) {
+      logInfo('memory.auto_update.skip_changed', { chatId });
+      return;
+    }
     const costInfo = result.usage ? ` | $${result.usage.costUsd.toFixed(5)}` : '';
     const headerText = config.language === 'ru'
       ? `🧠 Память обновлена${costInfo}`
@@ -791,7 +794,7 @@ export async function generateMemory(api: Api, chatId: number): Promise<void> {
   }
 
   const context = parts.join('\n\n---\n\n').slice(0, MAX_CONTEXT_CHARS);
-  const currentMemory = queries.getMemory();
+  const { content: currentMemory, revision } = queries.getMemoryRevision();
 
   const systemPrompt = getMemoryUpdatePrompt(config.language);
   const userPrompt = config.language === 'ru'
@@ -804,7 +807,14 @@ export async function generateMemory(api: Api, chatId: number): Promise<void> {
   const newMemory = result.text.trim().slice(0, MEMORY_MAX_LENGTH);
 
   if (newMemory) {
-    queries.setMemory(newMemory);
+    if (!queries.setMemory(newMemory, revision)) {
+      const message = config.language === 'ru'
+        ? 'Память изменилась во время генерации. Запусти команду ещё раз.'
+        : 'Memory changed while this update was running. Run the command again.';
+      await api.sendMessage(chatId, message);
+      logInfo('memory.generate.skip_changed', { chatId });
+      return;
+    }
     const costInfo = result.usage ? ` | $${result.usage.costUsd.toFixed(5)}` : '';
     const headerText = config.language === 'ru'
       ? `🧠 Память сгенерирована${costInfo}`

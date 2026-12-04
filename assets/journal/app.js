@@ -2,18 +2,18 @@ import { api, dateFrom, dateSpan, enter, escape, fmt, formatted, highlightText, 
 import { currentLanguage, count as formatCount, locale, setLanguage, t } from './i18n.js';
 import { bindLanguage, bindPreferences, bindTabs, bindTheme, icon, navigationLink, select, tabs, updateIndicator } from './controls.js';
 import { extractedDetails } from './insights.js';
+import { archiveFilters, bindArchiveFilters, defaultFilters, filterCount } from './filters.js';
 import { renderMemory } from './memory.js';
 import { renderTrends } from './trends.js';
 
 const view = document.querySelector('#view');
 const nav = document.querySelector('.main-nav');
 const mobile = matchMedia('(max-width: 760px)');
-const sources = [['all','All sources'],['live','Telegram'],['archive','Imported']];
 const kinds = [['daily','Daily summaries tab'],['weekly','Weekly summaries tab'],['monthly','Monthly summaries tab']];
 const dateOnly = { day:'numeric', month:'short' };
 const localized = options => options.map(([key,label]) => [key,t(label)]);
 const metricNames = { mood:'Mood', productivity:'Productivity', routine:'Routine', anxiety:'Anxiety', stress:'Stress' };
-const archive = { source:'all', from:'', to:'', query:'', selected:null, mobileReader:false, listScroll:0 };
+const archive = { advanced:{ ...defaultFilters }, from:'', to:'', query:'', selected:null, mobileReader:false, listScroll:0 };
 let overview;
 let tabSequence = 0;
 let activeChartCleanup;
@@ -33,7 +33,7 @@ function route() {
 }
 
 function filters() {
-  return { from:archive.from, to:archive.to, source:archive.source };
+  return { from:archive.from, to:archive.to, ...archive.advanced };
 }
 
 function dateSelection() {
@@ -118,22 +118,31 @@ function timeIcon(localTime) {
   const match = /^([01]\d|2[0-3]):[0-5]\d/.exec(localTime || '');
   if (!match) return '';
   const hour = Number(match[1]);
-  const [symbol, description] = hour < 5 ? ['moon', 'Night'] : hour < 12 ? ['sunrise', 'Morning']
-    : hour < 18 ? ['sun', 'Afternoon'] : ['sunset', 'Evening'];
-  return `<span class="time-of-day" role="img" aria-label="${t(description)}" title="${t(description)}">${icon(symbol)}</span>`;
+  const [symbol, description] = hour < 5 ? ['midnight', 'Night'] : hour < 12 ? ['sunrise', 'Morning']
+    : hour < 18 ? ['daylight', 'Afternoon'] : ['sunset', 'Evening'];
+  return `<span class="time-of-day time-${symbol}" role="img" aria-label="${t(description)}" title="${t(description)}">${icon(symbol)}</span>`;
+}
+
+function moodBadge(value) {
+  if (value == null) return '';
+  const [tone, label] = value < 4 ? ['low','Low mood'] : value < 7 ? ['mid','Moderate mood'] : ['high','Good mood'];
+  const score = value.toLocaleString(locale(), { maximumFractionDigits:1 });
+  const description = t('{mood}, {score} out of 10', { mood:t(label), score });
+  return `<span class="entry-score mood-${tone}" title="${description}">${icon('mood-' + tone)}
+    <span aria-hidden="true">${score}</span><span class="visually-hidden">${description}</span></span>`;
 }
 
 function entryRow(item, query = '') {
   const type = entryType(item);
   const excerpt = item.excerpt || (type === 'Voice' ? 'Transcript unavailable' : 'Text unavailable');
   const time = item.local_time ? `<span class="entry-time">${timeIcon(item.local_time)}${escape(item.local_time)}</span>` : '';
-  const mood = item.mood == null ? '' : `<span class="entry-score">${t('Mood')} ${item.mood.toLocaleString(locale(), { maximumFractionDigits:1 })}</span>`;
+  const mood = moodBadge(item.mood);
   const date = fmt(item.date, item.date.startsWith(overview.today.slice(0, 4)) ? dateOnly : undefined);
   const section = item.passage === 'reflection' ? 'reflection' : 'transcript';
   return `<button type="button" class="entry" data-entry="${item.id}" data-section="${section}" aria-current="${archive.selected === item.id}">
     <span class="meta entry-meta"><span class="entry-date"><time datetime="${item.date}">${date}</time>${mood}</span>
       <span class="entry-type">${icon(type === 'Voice' ? 'voice' : 'text')}${t(type)}${time}</span></span>
-    <span class="entry-excerpt">${highlightText(item.excerpt ? excerpt : t(excerpt), query)}</span>
+    <span class="entry-excerpt">${highlightText(item.excerpt ? (section === 'reflection' ? excerpt.replace(/\*\*/g, '') : excerpt) : t(excerpt), query)}</span>
     ${section === 'reflection' ? `<span class="match-source">${t('Reflection')}</span>` : ''}
   </button>`;
 }
@@ -194,11 +203,11 @@ async function renderArchive(region) {
   archive.year ??= Number((overview.archive.last || overview.today).slice(0, 4));
   const body = document.createElement('section');
   body.innerHTML = pageTitle(t('Archive')) + `
-    <form class="search" id="archive-search">
+    <div class="archive-search-tools"><form class="search" id="archive-search">
       ${icon('search')}<input type="search" name="query" maxlength="280" aria-label="${t('Search entries')}"
         value="${escape(archive.query)}" placeholder="${t('Search transcripts and reflections…')}" autocomplete="off">
       <button class="primary" type="submit">${t('Search')}</button>
-    </form>
+    </form>${archiveFilters(archive.advanced)}</div>
     <div class="results-note" aria-live="polite"></div>
     <div id="archive-context"></div>
     <div class="workspace archive-workspace">
@@ -220,13 +229,19 @@ async function renderArchive(region) {
   let relatedError;
   let relatedLoading = false;
   let currentNote = '';
+  const isSearching = () => !!archive.query || filterCount(archive.advanced) > 0;
+  bindArchiveFilters(body.querySelector('.archive-filters'), archive.advanced, values => {
+    archive.advanced = values;
+    void loadList();
+  });
 
   function updateNotes(message) {
     if (message !== undefined) currentNote = message;
     const date = dateSelection();
-    note.innerHTML = (archive.query ? `<span>${escape(t(currentNote))}</span><button type="button" data-clear-search>${t('Clear search')}</button>` : '') +
+    note.innerHTML = (isSearching() && currentNote ? `<span>${escape(t(currentNote))}</span>` : '') +
+      (archive.query ? `<button type="button" data-clear-search>${t('Clear search')}</button>` : '') +
       (date ? `<span class="filter-chip">${date}<button type="button" data-clear-date aria-label="${t('Remove date filter')}">×</button></span>` : '');
-    note.hidden = !archive.query && !date;
+    note.hidden = !isSearching() && !date;
   }
 
   function showRelated() {
@@ -242,6 +257,10 @@ async function renderArchive(region) {
     const issue = ++activityId;
     if (archive.query) {
       showRelated();
+      return;
+    }
+    if (isSearching()) {
+      context.replaceChildren();
       return;
     }
     const previousPosition = context.querySelector('.calendar-scroll')?.scrollLeft;
@@ -261,8 +280,7 @@ async function renderArchive(region) {
 
   function renderList() {
     const hasRows = page.rows.length > 0;
-    list.innerHTML = `<div class="timeline-head"><h2>${t(archive.query ? 'Search results' : 'Entries')}</h2>
-      ${select('source', t('Entry source'), localized(sources), archive.source, true)}</div>
+    list.innerHTML = `<div class="timeline-head"><h2>${t(isSearching() ? 'Search results' : 'Entries')}</h2></div>
       <div class="entry-list">${hasRows ? page.rows.map(item => entryRow(item, archive.query)).join('') :
         status(archive.query ? 'No text matches.' : 'No entries match this view.')}
       ${page.next !== null ? `<button class="more" type="button" data-older>${t(archive.query ? 'More matches' : 'Load older entries')}</button>` : ''}
@@ -279,23 +297,25 @@ async function renderArchive(region) {
 
   async function loadEntry(id, detail = {}) {
     const issue = ++readerId;
-    archive.selected = id;
-    if (detail.user && mobile.matches) {
-      archive.listScroll = window.scrollY;
-      archive.mobileReader = true;
-    }
-    updateSelection();
     if (!id) {
+      archive.selected = null;
+      updateSelection();
       reader.replaceChildren();
       return;
     }
-    reader.innerHTML = `<div class="text-panel">${status('Opening entry…')}</div>`;
+    reader.setAttribute('aria-busy', 'true');
     try {
       const entry = await api('entries/' + id);
       if (!body.isConnected || readerId !== issue) return;
+      archive.selected = id;
+      if (detail.user && mobile.matches) {
+        archive.listScroll = window.scrollY;
+        archive.mobileReader = true;
+      }
       reader.innerHTML = readerMarkup(entry, archive.query);
+      updateSelection();
       enter(reader.firstElementChild);
-      if (detail.user && (mobile.matches || detail.section === 'reflection')) {
+      if (detail.user && mobile.matches) {
         const reflection = detail.section === 'reflection' ? reader.querySelector('#reflection') : null;
         const target = reflection || reader.querySelector('#entry-title');
         target?.focus({ preventScroll:true });
@@ -303,6 +323,8 @@ async function renderArchive(region) {
       }
     } catch (error) {
       if (body.isConnected && readerId === issue) reader.innerHTML = errorPanel(error);
+    } finally {
+      if (readerId === issue) reader.removeAttribute('aria-busy');
     }
   }
 
@@ -313,6 +335,8 @@ async function renderArchive(region) {
     const scroller = list.querySelector('.entry-list');
     const before = scroller?.scrollTop || 0;
     if (!more) {
+      readerId++;
+      reader.removeAttribute('aria-busy');
       filterVersion++;
       relatedRows = undefined;
       relatedError = undefined;
@@ -320,13 +344,15 @@ async function renderArchive(region) {
       archive.mobileReader = false;
       workspace.classList.remove('reading');
       updateNotes(archive.query ? 'Searching…' : '');
-      list.innerHTML = status(archive.query ? 'Searching entries…' : 'Loading entries…');
+      list.setAttribute('aria-busy', 'true');
+      if (!list.childElementCount) list.innerHTML = status(searchingLabel());
       void showContext();
     }
     const query = archive.query;
+    const searching = isSearching();
     try {
       const input = { ...filters(), offset };
-      const result = query
+      const result = searching
         ? await api('search', { ...input, query })
         : await api('entries?' + new URLSearchParams(input));
       if (!body.isConnected || loadId !== issue) return;
@@ -341,7 +367,7 @@ async function renderArchive(region) {
         updateNotes(total
           ? t('{count} for “{query}”', { count:formatCount('matches',total), query })
           : t('No text matches for “{query}”', { query }));
-      }
+      } else if (searching) updateNotes(formatCount('matches', result.total));
       renderList();
       if (more) {
         list.querySelector('.entry-list').scrollTop = before;
@@ -364,7 +390,13 @@ async function renderArchive(region) {
         list.innerHTML = errorPanel(error, true);
         reader.replaceChildren();
       }
+    } finally {
+      if (loadId === issue) list.removeAttribute('aria-busy');
     }
+  }
+
+  function searchingLabel() {
+    return isSearching() ? 'Searching entries…' : 'Loading entries…';
   }
 
   async function loadRelated() {
@@ -423,7 +455,7 @@ async function renderArchive(region) {
     }
     if ('clearDate' in button.dataset) {
       archive.from = archive.to = '';
-      void loadList({ focus:archive.query ? '#source' : '#jump' });
+      void loadList({ focus:isSearching() ? '.archive-filters summary' : '#jump' });
     }
     if ('readerBack' in button.dataset) {
       archive.mobileReader = false;
@@ -435,10 +467,6 @@ async function renderArchive(region) {
 
   body.addEventListener('change', async event => {
     const field = event.target;
-    if (field.id === 'source') {
-      archive.source = field.value;
-      void loadList({ focus:'#source' });
-    }
     if (field.id === 'year') {
       archive.year = Number(field.value);
       await showContext();
@@ -513,86 +541,131 @@ async function renderSummaries(region) {
     `<div id="summary-panel" role="tabpanel" aria-labelledby="summary-period-${summaryKind}"></div>`;
   const panel = region.querySelector('#summary-panel');
   let sequence = 0;
+  let activeKind;
   let rows = [];
-  let next = 0;
+  let next = null;
   let selected = null;
-  let detailSequence = 0;
+  const cached = new Map();
 
-  async function open(id, user = false) {
-    const version = ++detailSequence;
-    const kind = summaryKind;
-    const content = panel.querySelector('.summary-detail');
-    if (!content || !id) return;
-    selected = String(id);
-    for (const row of panel.querySelectorAll('[data-summary]')) row.setAttribute('aria-current', String(row.dataset.summary === selected));
-    content.innerHTML = status('Opening summary…');
+  function detailMarkup(summary, kind) {
+    return `<article class="text-panel">
+      <button class="mobile-back quiet-button" type="button" data-summary-back>${icon('back')} ${t('Summaries')}</button>
+      <p class="meta">${dateSpan(summary.start, summary.end)}${summary.type?.startsWith('test_') ? ' · ' + t('On demand') : ''}</p>
+      <h2 tabindex="-1">${t({ daily:'Daily recap', weekly:'Weekly reflection', monthly:'Monthly reflection' }[kind])}</h2>
+      ${formatted(summary.text)}
+      ${navigationLink('#archive',t('Open this period in Archive'),`data-from="${summary.start}" data-to="${summary.end}"`)}
+    </article>`;
+  }
+
+  function renderRows() {
+    const list = panel.querySelector('.entry-list');
+    const scroll = list.scrollTop;
+    list.innerHTML = rows.map(row => `<button type="button" class="entry" data-summary="${row.id}" aria-current="${String(row.id) === selected}">
+      <time class="meta" datetime="${row.start}">${dateSpan(row.start, row.end)}${row.type?.startsWith('test_') ? ' · ' + t('On demand') : ''}</time>
+      <span class="entry-excerpt">${escape(row.excerpt.replace(/[#*]+(?=\s|$)|\*\*/g, '').trim())}</span></button>`).join('')
+      + (next !== null ? `<button class="more" type="button" data-more-summaries>${t('Load older summaries')}</button>` : '');
+    list.scrollTop = scroll;
+  }
+
+  async function fetchDetail(kind, id) {
+    const key = kind + '/' + id;
+    if (!cached.has(key)) {
+      cached.set(key, api('summaries/' + key).catch(error => {
+        cached.delete(key);
+        throw error;
+      }));
+    }
+    return cached.get(key);
+  }
+
+  function busy(value) {
+    panel.setAttribute('aria-busy', String(value));
+  }
+
+  async function open(id) {
+    const issue = ++sequence;
+    const kind = activeKind;
+    busy(true);
     try {
-      const summary = await api(`summaries/${kind}/${id}`);
-      if (version !== detailSequence || !content.isConnected) return;
-      content.innerHTML = `<article class="text-panel"><p class="meta">${dateSpan(summary.start, summary.end)}${summary.type?.startsWith('test_') ? ' · ' + t('On demand') : ''}</p>
-        <h2 tabindex="-1">${t({ daily:'Daily recap', weekly:'Weekly reflection', monthly:'Monthly reflection' }[kind])}</h2>${formatted(summary.text)}
-        ${navigationLink('#archive',t('Open this period in Archive'),`data-from="${summary.start}" data-to="${summary.end}"`)}
-      </article>`;
+      const summary = await fetchDetail(kind, id);
+      if (issue !== sequence || !panel.isConnected) return;
+      selected = String(id);
+      for (const row of panel.querySelectorAll('[data-summary]')) row.setAttribute('aria-current', String(row.dataset.summary === selected));
+      const content = panel.querySelector('.summary-detail');
+      content.innerHTML = detailMarkup(summary, kind);
       enter(content.firstElementChild);
-      if (user && mobile.matches) {
+      if (mobile.matches) {
+        panel.querySelector('.workspace').classList.add('reading');
         content.querySelector('h2').focus({ preventScroll:true });
-        content.scrollIntoView({ block:'start' });
+        panel.scrollIntoView({ block:'start' });
       }
     } catch (error) {
-      if (version === detailSequence && content.isConnected) content.innerHTML = errorPanel(error);
+      if (issue === sequence && panel.isConnected) {
+        panel.querySelector('.summary-message').innerHTML = status(error.message, 'alert');
+      }
+    } finally {
+      if (issue === sequence) busy(false);
     }
   }
 
   async function load(more = false) {
-    const id = ++sequence;
+    const issue = ++sequence;
     const kind = summaryKind;
-    if (!more) panel.innerHTML = status('Loading summaries…');
+    if (more && next === null) return;
+    busy(true);
+    if (!panel.firstElementChild) panel.innerHTML = status('Loading summaries…');
     try {
       const result = await api(`summaries/${kind}?offset=${more ? next : 0}`);
-      if (id !== sequence || !panel.isConnected) return;
+      const first = !more && result.rows[0];
+      const summary = first ? await fetchDetail(kind, first.id) : null;
+      if (issue !== sequence || !panel.isConnected) return;
+      activeKind = kind;
       rows = more ? [...rows, ...result.rows] : result.rows;
       next = result.next;
       if (!rows.length) {
         panel.innerHTML = '<div class="text-panel">' + status('There are no saved summaries for this period.') + '</div>';
         return;
       }
-      const listMarkup = rows.map(row => `<button type="button" class="entry" data-summary="${row.id}" aria-current="${String(row.id) === selected}">
-        <time class="meta" datetime="${row.start}">${dateSpan(row.start, row.end)}${row.type?.startsWith('test_') ? ' · ' + t('On demand') : ''}</time>
-        <span class="entry-excerpt">${escape(row.excerpt)}</span></button>`).join('');
       if (!more) {
-        panel.innerHTML = '<div class="workspace summaries-workspace"><div class="timeline"><div class="entry-list"></div></div><div class="summary-detail"></div></div>';
-        enter(panel.firstElementChild);
+        selected = String(first.id);
+        panel.innerHTML = `<div class="summary-message"></div>
+          <div class="workspace summaries-workspace"><div class="timeline"><div class="entry-list"></div></div>
+          <div class="summary-detail">${detailMarkup(summary, kind)}</div></div>`;
+        enter(panel.querySelector('.workspace'));
       }
-      const list = panel.querySelector('.entry-list');
-      const scroll = list.scrollTop;
-      list.innerHTML = listMarkup + (next !== null ? `<button class="more" type="button" data-more-summaries>${t('Load older summaries')}</button>` : '');
-      if (more) {
-        list.scrollTop = scroll;
-        list.querySelector('[data-more-summaries]')?.focus({ preventScroll:true });
-      } else await open(rows[0].id);
+      renderRows();
+      if (more) panel.querySelector('[data-more-summaries]')?.focus({ preventScroll:true });
     } catch (error) {
-      if (id === sequence && panel.isConnected) panel.innerHTML = errorPanel(error, true);
+      if (issue === sequence && panel.isConnected) panel.innerHTML = errorPanel(error, true);
+    } finally {
+      if (issue === sequence) busy(false);
     }
   }
 
   panel.addEventListener('click', event => {
+    if (panel.getAttribute('aria-busy') === 'true') {
+      event.preventDefault();
+      return;
+    }
     const summary = event.target.closest('[data-summary]');
-    if (summary) void open(summary.dataset.summary, true);
+    if (summary) void open(summary.dataset.summary);
     if (event.target.closest('[data-more-summaries]')) void load(true);
     if (event.target.closest('[data-retry]')) void load();
+    if (event.target.closest('[data-summary-back]')) {
+      panel.querySelector('.workspace').classList.remove('reading');
+      panel.querySelector('[aria-current="true"]')?.focus();
+    }
     const link = event.target.closest('[data-from]');
     if (link) {
       archive.from = link.dataset.from;
       archive.to = link.dataset.to;
       archive.year = Number(archive.to.slice(0, 4));
       archive.query = '';
-      archive.source = 'all';
+      archive.advanced = { ...defaultFilters };
     }
   });
   bindTabs(region.querySelector('#summary-period'), (value, label) => {
     summaryKind = value;
-    selected = null;
-    detailSequence++;
     panel.setAttribute('aria-labelledby', label);
     void load();
   });

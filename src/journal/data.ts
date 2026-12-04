@@ -14,6 +14,12 @@ export interface EntryFilter {
   from: string;
   to: string;
   source: 'all' | 'archive' | 'live';
+  format: 'all' | 'voice' | 'text';
+  moodOp: 'any' | 'gt' | 'gte' | 'eq' | 'lte' | 'lt';
+  moodValue: number | null;
+  topic: string;
+  emotion: string;
+  gratitude: 'any' | 'with' | 'without';
 }
 
 type SummaryKind = 'daily' | 'weekly' | 'monthly';
@@ -25,9 +31,29 @@ type EntryPreview = Pick<EntryRow, 'id' | 'date' | 'type' | 'local_time' | 'dura
 };
 
 const PAGE_SIZE = 25;
-const ENTRY_FIELDS = `e.id, e.date, e.type, e.source, e.local_time, e.duration_seconds,
-  (SELECT AVG(m.mood) FROM metrics m WHERE m.entry_id = e.id) AS mood`;
-const FILTER = "e.date BETWEEN @from AND @to AND (@source = 'all' OR e.source = @source)";
+const MOOD = '(SELECT AVG(m.mood) FROM metrics m WHERE m.entry_id = e.id)';
+const ENTRY_FIELDS = `e.id, e.date, e.type, e.source, e.local_time, e.duration_seconds, ${MOOD} AS mood`;
+const jsonItems = (column: string) => `json_each(CASE WHEN json_valid(${column}) THEN ${column} ELSE '[]' END)`;
+const savedLabel = (column: string, value: string) => `EXISTS (
+  SELECT 1 FROM analyses a JOIN ${jsonItems(column)} j ON j.type = 'text'
+  WHERE a.entry_id = e.id AND journal_label(j.value) = journal_label(${value})
+)`;
+const FILTER = `e.date BETWEEN @from AND @to
+  AND (@source = 'all' OR e.source = @source)
+  AND (@format = 'all' OR @format = CASE WHEN instr(e.type, 'voice') > 0 THEN 'voice' ELSE 'text' END)
+  AND CASE @moodOp
+    WHEN 'gt' THEN ${MOOD} > @moodValue
+    WHEN 'gte' THEN ${MOOD} >= @moodValue
+    WHEN 'eq' THEN ${MOOD} = @moodValue
+    WHEN 'lte' THEN ${MOOD} <= @moodValue
+    WHEN 'lt' THEN ${MOOD} < @moodValue
+    ELSE 1 END
+  AND (@topic = '' OR ${savedLabel('a.topics_json', '@topic')})
+  AND (@emotion = '' OR ${savedLabel('a.emotions_json', '@emotion')})
+  AND (@gratitude = 'any' OR EXISTS (
+    SELECT 1 FROM analyses a WHERE a.entry_id = e.id AND
+      (a.gratitude_count > 0 OR EXISTS (SELECT 1 FROM ${jsonItems('a.gratitude_json')} j WHERE j.type = 'text'))
+  ) = (@gratitude = 'with'))`;
 const ORDER = "e.date DESC, COALESCE(e.local_time, '') DESC, e.id DESC";
 const BODY = "COALESCE(NULLIF(TRIM(e.transcript), ''), NULLIF(TRIM(e.raw_text), ''), '')";
 
@@ -113,6 +139,8 @@ export class JournalData {
 
   constructor(private db: Database.Database) {
     this.queries = new Queries(db);
+    this.db.function('journal_label', { deterministic: true }, value =>
+      typeof value === 'string' ? normalise(value.trim().normalize('NFC')) : null);
   }
 
   overview() {
@@ -135,6 +163,15 @@ export class JournalData {
       FROM entries e WHERE ${FILTER} ORDER BY ${ORDER} LIMIT @limit OFFSET @offset
     `).all({ ...filter, limit: PAGE_SIZE + 1, offset }) as EntryPreview[];
     return previewPage(rows, offset);
+  }
+
+  filterOptions() {
+    const labels = (column: string) => this.db.prepare(`
+      SELECT MIN(TRIM(j.value)) FROM analyses a JOIN ${jsonItems(column)} j ON j.type = 'text'
+      WHERE TRIM(j.value) <> '' GROUP BY journal_label(j.value)
+      ORDER BY COUNT(DISTINCT a.entry_id) DESC, MIN(j.value) LIMIT 500
+    `).pluck().all() as string[];
+    return { topics: labels('a.topics_json'), emotions: labels('a.emotions_json') };
   }
 
   entry(id: number) {
@@ -248,6 +285,10 @@ export class JournalData {
   }
 
   search(filter: EntryFilter, rawQuery: string, offset: number) {
+    if (!rawQuery) {
+      const { total } = this.db.prepare(`SELECT COUNT(*) AS total FROM entries e WHERE ${FILTER}`).get(filter) as { total: number };
+      return { ...this.entries(filter, offset), total };
+    }
     const query = searchInput(rawQuery);
     if (!query) return { rows: [], total: 0, next: null };
     this.refreshTextIndex();

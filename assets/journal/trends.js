@@ -1,22 +1,19 @@
-import { api, dateFrom, dateSpan, enter, escape, fmt, pageTitle, plusDays } from './ui.js';
-import { count, t } from './i18n.js';
+import { api, dateFrom, enter, escape, fmt, pageTitle, plusDays } from './ui.js';
+import { count, locale, t } from './i18n.js';
 import { bindTabs, checkbox, select, tabs } from './controls.js';
 
 const series = [
-  ['mood','Mood','accent'], ['productivity','Productivity','slate'], ['routine','Routine','ochre'],
-  ['anxiety','Anxiety','plum'], ['stress','Stress','warm'],
+  ['mood','Mood'], ['productivity','Productivity'], ['routine','Routine'],
+  ['anxiety','Anxiety'], ['stress','Stress'],
 ];
-const panels = [
-  ['daily-chart','Mood, productivity and routine',series.slice(0, 3)],
-  ['stress-chart','Anxiety and stress',series.slice(3)],
-];
+const names = Object.fromEntries(series);
 const ranges = [['30','30 days'],['90','90 days'],['365','1 year'],['all','All time']];
 const groups = { day:'Daily', week:'Weekly', month:'Monthly' };
 const autoGroup = { 30:'day', 90:'day', 365:'week', all:'month' };
 const movingWindow = { day:7, week:28, month:90 };
 const dayMs = 86_400_000;
 
-const preferences = { range:'30', group:'auto', trend:false, hidden:new Set(), valuesOpen:false };
+const preferences = { range:'30', group:'auto', trend:false, compare:false, metric:'mood', valuesOpen:false };
 
 function makeBuckets(start, end, group, scores) {
   const values = new Map(scores.map(row => [row.date, row]));
@@ -71,17 +68,35 @@ function makeBuckets(start, end, group, scores) {
   return { group, start, end, span, buckets, daysScored:buckets.reduce((sum, item) => sum + item.daysScored, 0) };
 }
 
-function chartPanel([id, title, metrics]) {
-  const buttons = metrics.map(([key, name, color]) => `<button class="metric-button" data-metric="${key}"
-    aria-pressed="${!preferences.hidden.has(key)}"><i class="marker" style="background:var(--${color})"></i>${t(name)}</button>`).join('');
-  return `<section class="chart-panel">
-    <div class="section-head"><h2>${t(title)}</h2><span class="meta">0–10</span></div>
-    <div class="chart-legend" aria-label="${t('Visible metrics')}">${buttons}</div>
-    <div class="chart-plot">
-      <canvas id="${id}" tabindex="0" role="img" aria-label="${t('{title} chart', { title:t(title) })}" aria-describedby="chart-instructions"></canvas>
-      <div class="chart-tooltip" hidden></div>
-    </div>
-  </section>`;
+const numberLabel = value => value == null ? '—' : value.toLocaleString(locale(), {
+  minimumFractionDigits:1, maximumFractionDigits:1,
+});
+const chartInset = { left:31, right:14, top:13, bottom:32 };
+const dashStyles = [[], [6,4], [2,4], [11,5], [8,4,2,4]];
+const chartRange = (start, end) => new Intl.DateTimeFormat(locale(), {
+  day:'numeric', month:'short', year:'numeric', timeZone:'UTC',
+}).formatRangeToParts(dateFrom(start), dateFrom(end)).map(part =>
+  part.type === 'literal' && locale() === 'ru-RU' ? part.value.replace(/\s*г\./g, '') : part.value,
+).join('');
+
+function average(model, key) {
+  let total = 0;
+  let days = 0;
+  for (const bucket of model.buckets) {
+    const { value, count } = bucket.metrics[key];
+    total += (value ?? 0) * count;
+    days += count;
+  }
+  return days ? total / days : null;
+}
+
+function metricCards(model) {
+  return `<div class="trend-metrics" role="group" aria-label="${t('Metric')}">${series.map(([key,label]) =>
+    `<button class="trend-metric" style="--series:var(--chart-${key})" type="button" data-focus-metric="${key}"
+      aria-pressed="${preferences.metric === key}">
+      <span class="trend-metric-name"><span class="metric-dot" aria-hidden="true"></span>${t(label)}</span>
+      <span class="trend-metric-average">${numberLabel(average(model,key))}</span>
+    </button>`).join('')}</div>`;
 }
 
 function valueTable(model) {
@@ -90,9 +105,9 @@ function valueTable(model) {
     const cells = series.map(([key]) => {
       const metric = bucket.metrics[key];
       const count = model.group !== 'day' && metric.value !== null ? ` <span class="muted">(${t('{days}d', {days:metric.count})})</span>` : '';
-      return `<td>${metric.value === null ? '—' : metric.value.toFixed(1)}${count}</td>`;
+      return `<td>${numberLabel(metric.value)}${count}</td>`;
     }).join('');
-    return `<tr><th scope="row">${dateSpan(bucket.first, bucket.last)}</th>${cells}</tr>`;
+    return `<tr><th scope="row">${chartRange(bucket.first, bucket.last)}</th>${cells}</tr>`;
   }).join('');
   return `<details class="values" id="chart-values" ${preferences.valuesOpen ? 'open' : ''}>
     <summary>${t('View values')}</summary><div class="values-scroll"><table>
@@ -101,191 +116,193 @@ function valueTable(model) {
     </table></div></details>`;
 }
 
-function tooltipMarkup(bucket, visible, model) {
-  const title = `<h3>${dateSpan(bucket.first, bucket.last)}</h3>`;
-  if (!visible.length) return title + `<p class="tooltip-coverage">${t('Select a metric to see scores.')}</p>`;
-  if (!visible.some(([key]) => bucket.metrics[key].value !== null)) return title + `<p class="tooltip-coverage">${t('No scores in this period.')}</p>`;
+function visibleMetrics() {
+  const focus = preferences.metric;
+  return preferences.compare ? [focus, ...series.map(([key]) => key).filter(key => key !== focus)] : [focus];
+}
+
+function tooltipMarkup(bucket, model, visible) {
+  const title = `<h3>${chartRange(bucket.first, bucket.last)}</h3>`;
   const coverage = model.group === 'day' ? '' : `<p class="tooltip-coverage">${count('scored', bucket.daysScored)}</p>`;
-  return title + coverage + visible.map(([key, name, color]) => {
+  return title + coverage + visible.map(key => {
     const { value, count, trend } = bucket.metrics[key];
-    const suffix = model.group !== 'day' && value !== null ? ` <span class="muted">(${t('{days}d', {days:count})})</span>` : '';
-    const average = preferences.trend && trend !== null ? `<p class="tooltip-coverage">${t('{days}-day avg. {value}', { days:model.span, value:trend.toFixed(1) })}</p>` : '';
+    if (value === null) return '';
+    const suffix = model.group !== 'day' ? ` <span class="muted">(${t('{days}d', {days:count})})</span>` : '';
+    const average = preferences.trend && key === preferences.metric && trend !== null ?
+      `<p class="tooltip-coverage">${t('{days}-day avg. {value}', { days:model.span, value:numberLabel(trend) })}</p>` : '';
     return `<div class="tooltip-row">
-      <span><i class="marker" style="background:var(--${color})"></i>${t(name)}</span>
-      <span class="tooltip-value">${value === null ? '—' : value.toFixed(1)}${suffix}</span>
+      <span><i class="marker" style="background:var(--chart-${key})"></i>${t(names[key])}</span>
+      <span class="tooltip-value">${numberLabel(value)}${suffix}</span>
     </div>${average}`;
   }).join('');
 }
 
-function paintLine(ctx, points) {
-  if (points.length < 2) return;
+function trace(ctx, points) {
   ctx.beginPath();
   ctx.moveTo(points[0].x, points[0].y);
-  for (const point of points.slice(1)) ctx.lineTo(point.x, point.y);
-  ctx.stroke();
+  for (let index = 1; index < points.length; index++) ctx.lineTo(points[index].x, points[index].y);
 }
 
-function drawPanel(panel, canvas, model, cursor, activePanel) {
-  const [id, , metrics] = panel;
+function drawChart(canvas, model, cursor) {
   const ratio = window.devicePixelRatio || 1;
   const w = canvas.clientWidth;
   const h = canvas.clientHeight;
   const { buckets, group } = model;
   const css = getComputedStyle(document.documentElement);
   const colorOf = name => css.getPropertyValue('--' + name).trim();
-  const left = 30;
-  const right = w - 12;
-  const top = 12;
-  const bottom = h - 29;
+  const { left, top } = chartInset;
+  const right = w - chartInset.right;
+  const bottom = h - chartInset.bottom;
   const x = index => buckets.length === 1 ? (right + left) / 2 : left + (right - left) * index / (buckets.length - 1);
   const y = value => bottom - (bottom - top) * value / 10;
   canvas.width = Math.round(w * ratio);
   canvas.height = Math.round(h * ratio);
   const ctx = canvas.getContext('2d');
   ctx.scale(ratio, ratio);
-  ctx.font = '11px "Geist Mono", ui-monospace, monospace';
+  ctx.font = '11px Geist, system-ui, sans-serif';
   ctx.textAlign = 'right';
+  ctx.lineWidth = 1;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
   for (const value of [0,2,4,6,8,10]) {
     const yy = y(value);
-    ctx.strokeStyle = colorOf('line');
+    ctx.strokeStyle = colorOf('chart-grid');
     ctx.fillStyle = colorOf('muted');
-    ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(left, yy);
     ctx.lineTo(right, yy);
     ctx.stroke();
-    ctx.fillText(String(value), left - 8, yy + 4);
+    ctx.fillText(String(value), left - 9, yy + 3);
   }
-  const cursorX = cursor === null ? null : x(cursor);
-  if (cursorX !== null) {
-    ctx.strokeStyle = colorOf('muted');
-    ctx.setLineDash([3,3]);
+
+  const visible = visibleMetrics();
+  const points = (key, field) => buckets.flatMap((bucket, index) => {
+    const value = bucket.metrics[key][field];
+    return value === null ? [] : [{ x:x(index), y:y(value) }];
+  });
+  const primary = visible[0];
+  const focus = points(primary, 'value');
+  if (visible.length === 1 && focus.length > 1) {
+    const fill = ctx.createLinearGradient(0, top, 0, bottom);
+    fill.addColorStop(0, colorOf('chart-area'));
+    fill.addColorStop(1, colorOf('chart-area-end'));
+    trace(ctx, focus);
+    ctx.lineTo(focus.at(-1).x, bottom);
+    ctx.lineTo(focus[0].x, bottom);
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+  }
+  for (const key of visible.slice().reverse()) {
+    const samples = key === primary ? focus : points(key, 'value');
+    if (!samples.length) continue;
+    const seriesIndex = series.findIndex(([metric]) => key === metric);
+    ctx.strokeStyle = ctx.fillStyle = colorOf('chart-' + key);
+    ctx.lineWidth = key === primary ? 2.45 : 1.65;
+    ctx.globalAlpha = key === primary ? (preferences.trend ? .66 : 1) : .78;
+    ctx.setLineDash(key === primary ? [] : dashStyles[seriesIndex] || []);
+    if (samples.length > 1) { trace(ctx, samples); ctx.stroke(); }
+    if (samples.length === 1 || key === primary && samples.length <= 31) {
+      for (const point of samples) {
+        ctx.beginPath();
+        ctx.arc(point.x, point.y, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+  ctx.globalAlpha = 1;
+  ctx.setLineDash([]);
+  if (preferences.trend) {
+    const average = points(primary, 'trend');
+    if (average.length > 1) {
+      trace(ctx, average);
+      ctx.strokeStyle = colorOf('panel');
+      ctx.lineWidth = 5.5;
+      ctx.stroke();
+      ctx.strokeStyle = colorOf('chart-trend');
+      ctx.lineWidth = 2.65;
+      ctx.setLineDash([6,5]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
+  if (cursor !== null) {
+    const cursorX = x(cursor);
+    ctx.strokeStyle = colorOf('chart-cursor');
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3,4]);
     ctx.beginPath();
     ctx.moveTo(cursorX, top);
     ctx.lineTo(cursorX, bottom);
     ctx.stroke();
     ctx.setLineDash([]);
-  }
-  const visible = metrics.filter(([key]) => !preferences.hidden.has(key));
-  const overlays = [];
-  for (const [key,,color] of visible) {
-    ctx.strokeStyle = ctx.fillStyle = colorOf(color);
-    ctx.lineWidth = 2;
-    const records = [];
-    const average = [];
-    for (const [index, bucket] of buckets.entries()) {
-      const { value, trend } = bucket.metrics[key];
-      if (value !== null) records.push({ index, x:x(index), y:y(value) });
-      if (trend !== null) average.push({ x:x(index), y:y(trend) });
-    }
-    const showAverage = preferences.trend && average.length >= 2;
-    if (showAverage) {
-      overlays.push({ color, average });
-      ctx.globalAlpha = .38;
-    }
-    paintLine(ctx, records);
-    for (const point of records) {
-      ctx.beginPath();
-      ctx.arc(point.x, point.y, records.length < 94 ? 2.45 : 1.55, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-  }
-
-  // Put the trend above the observations and give each dash a surface-coloured halo.
-  ctx.setLineDash([8,5]);
-  ctx.lineJoin = 'round';
-  for (const { average } of overlays) {
-    ctx.strokeStyle = colorOf('panel');
-    ctx.lineWidth = 6;
-    paintLine(ctx, average);
-  }
-  for (const { color, average } of overlays) {
-    ctx.strokeStyle = colorOf(color);
-    ctx.lineWidth = 3.1;
-    paintLine(ctx, average);
-  }
-  ctx.setLineDash([]);
-  if (cursor !== null) {
-    for (const [key,,color] of visible) {
+    for (const key of visible) {
       const value = buckets[cursor].metrics[key].value;
       if (value === null) continue;
-      ctx.fillStyle = colorOf(color);
+      ctx.fillStyle = colorOf('chart-' + key);
       ctx.strokeStyle = colorOf('panel');
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(cursorX, y(value), 4.5, 0, Math.PI * 2);
+      ctx.arc(cursorX, y(value), key === primary ? 5 : 3.8, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
   }
 
-  const ticks = Math.min(buckets.length, w < 450 ? 4 : 7);
+  const ticks = Math.min(buckets.length, w < 480 ? 4 : 7);
   ctx.fillStyle = colorOf('muted');
   for (let i = 0; i < ticks; i++) {
     const index = Math.round(i * (buckets.length - 1) / Math.max(ticks - 1, 1));
-    ctx.textAlign = i === ticks - 1 ? 'right' : i === 0 ? 'left' : 'center';
-    ctx.fillText(fmt(buckets[index].first, group === 'month' ? { month:'short', year:'2-digit' } : { day:'numeric', month:'short' }), x(index), h - 6);
+    ctx.textAlign = ticks === 1 ? 'center' : i === ticks - 1 ? 'right' : i === 0 ? 'left' : 'center';
+    ctx.fillText(fmt(buckets[index].first,
+      group === 'month' ? { month:'short', year:'2-digit' } : { day:'numeric', month:'short' }), x(index), h - 9);
   }
-
   const tooltip = canvas.parentElement.querySelector('.chart-tooltip');
-  tooltip.hidden = cursor === null || activePanel !== id;
-  if (!tooltip.hidden) {
-    tooltip.innerHTML = tooltipMarkup(buckets[cursor], visible, model);
+  tooltip.hidden = cursor === null;
+  if (cursor !== null) {
+    tooltip.innerHTML = tooltipMarkup(buckets[cursor], model, visible);
+    const cursorX = x(cursor);
     const width = tooltip.offsetWidth;
-    const ideal = cursorX + 12 + width > w ? cursorX - width - 12 : cursorX + 12;
+    const ideal = cursorX + 13 + width > w ? cursorX - width - 13 : cursorX + 13;
     tooltip.style.left = Math.max(2, Math.min(w - width - 2, ideal)) + 'px';
   }
 }
 
 export function renderTrends(region, overview) {
   region.innerHTML = pageTitle(t('Trends')) + `
-    <div class="trend-controls">
+    <div class="trend-header">
+      <div><h2 id="trend-dates"></h2><p id="trend-coverage"></p></div>
       ${tabs('trend-range', t('Time range'), ranges.map(([key,label]) => [key,t(label)]), preferences.range, 'trend-contents')}
-      <div class="trend-options">
-        <label id="group-label" for="group-button">${t('Group by')}</label>
-        <span id="group-select"></span>
-        ${checkbox('moving-average',t('Moving average'),preferences.trend)}
-      </div>
     </div>
     <div id="trend-contents" role="tabpanel" aria-labelledby="trend-range-${preferences.range}"></div>`;
   const content = region.querySelector('#trend-contents');
-  const groupSlot = region.querySelector('#group-select');
+  const dates = region.querySelector('#trend-dates');
+  const coverage = region.querySelector('#trend-coverage');
   let scoreData;
   let model;
+  let inspectable = [];
   let cursor = null;
   let pin = false;
-  let activePanel;
-
-  function groupField() {
-    const choices = [
-      ['auto', t('Automatic · {group}', {group:t(groups[autoGroup[preferences.range]])})], ...Object.entries(groups).map(([key,label]) => [key,t(label)]),
-    ];
-    groupSlot.innerHTML = select('group', t('Group by'), choices, preferences.group);
-  }
 
   function draw() {
-    for (const panel of panels) {
-      const canvas = content.querySelector('#' + panel[0]);
-      if (canvas && model) drawPanel(panel, canvas, model, cursor, activePanel);
-    }
+    const canvas = content.querySelector('canvas');
+    if (canvas && model) drawChart(canvas, model, cursor);
   }
 
   function resetCursor() {
     cursor = null;
-    activePanel = undefined;
     pin = false;
   }
 
-  function setCursor(canvas, index, announce) {
-    const next = Math.min(model.buckets.length - 1, Math.max(0, index));
-    if (next !== cursor || activePanel !== canvas.id) {
-      cursor = next;
-      activePanel = canvas.id;
+  function setCursor(index, announce) {
+    if (!inspectable.length) return;
+    if (index !== cursor) {
+      cursor = index;
       draw();
     }
     if (announce) {
-      const tooltip = canvas.parentElement.querySelector('.chart-tooltip');
+      const tooltip = content.querySelector('.chart-tooltip');
       content.querySelector('#chart-announcement').textContent = tooltip.innerText.replace(/\s*\n\s*/g, ' · ');
     }
   }
@@ -293,50 +310,73 @@ export function renderTrends(region, overview) {
   function bindCanvas(canvas) {
     const indexAt = event => {
       const box = canvas.getBoundingClientRect();
-      return Math.round((event.clientX - box.left - 30) / (box.width - 42) * (model.buckets.length - 1));
+      const usable = box.width - chartInset.left - chartInset.right;
+      const index = (event.clientX - box.left - chartInset.left) / usable * (model.buckets.length - 1);
+      return inspectable.reduce((best, candidate) => Math.abs(candidate - index) < Math.abs(best - index) ? candidate : best);
     };
     canvas.addEventListener('pointermove', event => {
-      if (!pin && event.pointerType !== 'touch') setCursor(canvas, indexAt(event), false);
+      if (!pin && event.pointerType !== 'touch') setCursor(indexAt(event), false);
     });
-    canvas.addEventListener('pointerleave', () => {
-      if (!pin) { resetCursor(); draw(); }
-    });
+    canvas.addEventListener('pointerleave', () => { if (!pin) { resetCursor(); draw(); } });
     canvas.addEventListener('click', event => {
-      const index = Math.max(0, Math.min(model.buckets.length - 1, indexAt(event)));
-      if (pin && index === cursor && activePanel === canvas.id) { resetCursor(); draw(); return; }
+      const index = indexAt(event);
+      if (pin && index === cursor) { resetCursor(); draw(); return; }
       pin = true;
-      setCursor(canvas, index, true);
+      setCursor(index, true);
     });
     canvas.addEventListener('keydown', event => {
       if (event.key === 'Escape') { resetCursor(); draw(); return; }
-      const base = cursor ?? model.buckets.length - 1;
-      const index = { ArrowLeft:base - 1, ArrowRight:base + 1, Home:0, End:model.buckets.length - 1 }[event.key];
-      if (index === undefined) return;
+      const position = cursor === null ? inspectable.length : inspectable.indexOf(cursor);
+      const next = { ArrowLeft:position - 1, ArrowRight:position + 1, Home:0, End:inspectable.length - 1 }[event.key];
+      if (next === undefined) return;
       event.preventDefault();
       pin = true;
-      setCursor(canvas, index, true);
+      setCursor(inspectable[Math.max(0, Math.min(inspectable.length - 1, next))], true);
     });
   }
 
-  function renderCharts(animate = false) {
-    if (!scoreData || !region.isConnected) return;
+  function drawContent(animate = false) {
+    if (!region.isConnected || !scoreData) return;
     const group = preferences.group === 'auto' ? autoGroup[preferences.range] : preferences.group;
     const start = preferences.range === 'all' ? overview.firstMetric : plusDays(overview.today, 1 - Number(preferences.range));
     resetCursor();
-    const empty = !start || !scoreData.some(row => row.date >= start && row.date <= overview.today);
-    if (empty) {
-      const after = start ? `<p class="meta">${dateSpan(start, overview.today)}</p>` : '';
-      content.innerHTML = `<section class="text-panel">${after}<h2>${t('No scores in this range')}</h2></section>`;
+    dates.textContent = start ? chartRange(start, overview.today) : t('Trends');
+    if (!start || !scoreData.some(row => row.date >= start && row.date <= overview.today)) {
+      coverage.textContent = '';
+      content.innerHTML = `<section class="text-panel"><h2>${t('No scores in this range')}</h2></section>`;
       return;
     }
     model = makeBuckets(start, overview.today, group, scoreData);
-    content.innerHTML = `<p class="chart-summary"><strong>${dateSpan(start, overview.today)}</strong>
-      <span> · ${count('scored', model.daysScored)}</span>
-      ${preferences.trend ? `<span class="average-key">${t('{days}-day moving average', {days:model.span})}</span>` : ''}</p>
-      <p id="chart-instructions" class="visually-hidden">${t('Hover or tap for scores. Use arrow keys to inspect dates. Press Escape to close.')}</p>
-      ${panels.map(chartPanel).join('')}<p class="chart-hint">${t('Hover or tap a date to see scores.')}</p>
+    coverage.textContent = t('Period averages · {coverage}', { coverage:count('scored', model.daysScored) });
+    const choices = [
+      ['auto',t('Automatic · {group}', {group:t(groups[autoGroup[preferences.range]])})],
+      ...Object.entries(groups).map(([key,label]) => [key,t(label)]),
+    ];
+    const keys = visibleMetrics();
+    inspectable = model.buckets.flatMap((bucket, index) => keys.some(key => bucket.metrics[key].value !== null) ? [index] : []);
+    const title = t(names[preferences.metric]);
+    const trendInView = preferences.trend && model.buckets.filter(bucket => bucket.metrics[preferences.metric].trend !== null).length > 1;
+    content.innerHTML = `${metricCards(model)}
+      <section class="chart-panel" aria-labelledby="trend-metric-title">
+        <div class="trend-toolbar">
+          <h2 id="trend-metric-title">${title}</h2>
+          <div class="trend-options">
+            <label class="trend-group"><span>${t('Group by')}</span>${select('group',t('Group by'),choices,preferences.group)}</label>
+            ${checkbox('moving-average', t('Moving average'), preferences.trend)}
+            ${checkbox('compare-metrics', t('Compare metrics'), preferences.compare)}
+          </div>
+        </div>
+        ${inspectable.length ? `
+          <p id="chart-instructions" class="visually-hidden">${t('Hover or tap for scores. Use arrow keys to inspect dates. Press Escape to close.')}</p>
+          <div class="chart-plot"><canvas tabindex="0" role="img" aria-label="${t('{title} chart', {title})}" aria-describedby="chart-instructions"></canvas>
+            <div class="chart-tooltip" hidden></div></div>
+          <div class="trend-footer"><p class="chart-hint">${t('Hover or tap a date to see scores.')}</p>
+            ${trendInView ? `<span class="average-key">${t('{days}-day moving average', {days:model.span})}</span>` : ''}</div>
+          ` : `<p class="chart-empty">${t('No scores in this period.')}</p>`}
+      </section>
       ${valueTable(model)}<p class="visually-hidden" id="chart-announcement" role="status"></p>`;
-    for (const canvas of content.querySelectorAll('canvas')) bindCanvas(canvas);
+    const canvas = content.querySelector('canvas');
+    if (canvas) bindCanvas(canvas);
     content.querySelector('#chart-values').addEventListener('toggle', event => { preferences.valuesOpen = event.currentTarget.open; });
     draw();
     if (animate) enter(content);
@@ -345,13 +385,13 @@ export function renderTrends(region, overview) {
   async function load() {
     if (!overview.firstMetric) {
       scoreData = [];
-      renderCharts();
+      drawContent();
       return;
     }
-    content.innerHTML = `<p class="status-text" role="status">${t('Loading scores…')}</p>`;
+    if (!content.firstElementChild) content.innerHTML = `<p class="status-text" role="status">${t('Loading scores…')}</p>`;
     try {
       scoreData = await api('metrics?' + new URLSearchParams({ from:overview.firstMetric, to:overview.today }));
-      renderCharts(true);
+      drawContent(true);
     } catch (error) {
       if (!region.isConnected) return;
       content.innerHTML = `<div class="status-panel"><p role="alert">${escape(error.message)}</p>
@@ -360,31 +400,28 @@ export function renderTrends(region, overview) {
   }
 
   content.addEventListener('click', event => {
-    const button = event.target.closest('[data-metric]');
-    if (button) {
-      const key = button.dataset.metric;
-      if (preferences.hidden.has(key)) preferences.hidden.delete(key);
-      else preferences.hidden.add(key);
-      button.setAttribute('aria-pressed', String(!preferences.hidden.has(key)));
-      draw();
+    const button = event.target.closest('[data-focus-metric]');
+    if (button && preferences.metric !== button.dataset.focusMetric) {
+      preferences.metric = button.dataset.focusMetric;
+      drawContent(true);
+      content.querySelector(`[data-focus-metric="${preferences.metric}"]`)?.focus({ preventScroll:true });
     }
     if (event.target.closest('[data-retry-trends]')) void load();
   });
-  groupSlot.addEventListener('change', event => {
-    preferences.group = event.target.value;
-    renderCharts(true);
-  });
-  region.querySelector('#moving-average').addEventListener('change', event => {
-    preferences.trend = event.currentTarget.checked;
-    renderCharts(false);
+  content.addEventListener('change', event => {
+    const field = event.target;
+    if (field.id === 'group') preferences.group = field.value;
+    else if (field.id === 'moving-average') preferences.trend = field.checked;
+    else if (field.id === 'compare-metrics') preferences.compare = field.checked;
+    else return;
+    drawContent();
+    content.querySelector('#' + field.id)?.focus({ preventScroll:true });
   });
   bindTabs(region.querySelector('#trend-range'), (value, label) => {
     preferences.range = value;
     content.setAttribute('aria-labelledby', label);
-    groupField();
-    renderCharts(true);
+    drawContent(true);
   });
-  groupField();
   window.addEventListener('resize', draw);
   window.addEventListener('journal-theme', draw);
   document.fonts?.ready.then(draw);

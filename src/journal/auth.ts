@@ -22,7 +22,7 @@ export interface JournalAuth {
   logout: (request: IncomingMessage, response: ServerResponse) => void;
 }
 
-function readCookie(request: IncomingMessage, name: string): string {
+export function readCookie(request: IncomingMessage, name: string): string {
   const part = request.headers.cookie?.split(';').map(value => value.trim()).find(value => value.startsWith(name + '='));
   return part?.slice(name.length + 1) ?? '';
 }

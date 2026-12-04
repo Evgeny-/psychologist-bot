@@ -1,4 +1,5 @@
 import { locale, t } from './i18n.js';
+import { Marked, Renderer } from './marked.js';
 
 export function escape(text) {
   return String(text).replace(/[&<>"']/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[char]);
@@ -38,7 +39,7 @@ export function pageTitle(title) {
 export function enter(element) {
   element.getAnimations().forEach(animation => animation.cancel());
   if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    element.animate([{ opacity:0, transform:'translateY(4px)' }, { opacity:1, transform:'translateY(0)' }], {
+    element.animate([{ opacity:.65 }, { opacity:1 }], {
       duration:170, easing:'cubic-bezier(.22,.67,.29,1)', fill:'none',
     });
   }
@@ -68,21 +69,34 @@ export function plain(text, query = '') {
   return `<div class="prose plain">${highlightText(text, query)}</div>`;
 }
 
-/** Display the subset the bot uses for headings, quotes, and emphasis. */
 export function formatted(text, query = '') {
-  const blocks = String(text).trim().split(/\n\s*\n/);
-  const inline = value => highlightText(value, query).replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
-  return '<div class="prose">' + blocks.filter(Boolean).map(block => {
-    const lines = block.split('\n').map(line => line.trimEnd());
-    const heading = lines[0].match(/^#{1,6}\s+(.+)$/);
-    const title = heading ? `<h3>${inline(heading[1])}</h3>` : '';
-    if (heading) lines.shift();
-    if (!lines.length) return title;
-    if (lines.every(line => /^>\s?/.test(line))) {
-      return title + `<blockquote>${lines.map(line => inline(line.replace(/^>\s?/, ''))).join('<br>')}</blockquote>`;
-    }
-    return title + `<p>${lines.map(inline).join('<br>')}</p>`;
-  }).join('') + '</div>';
+  const markdown = new Marked({
+    breaks:true,
+    renderer: {
+      html: token => escape(token.text),
+      image: token => highlightText(token.text, query),
+      link({ href, tokens, text }) {
+        const label = tokens?.length ? this.parser.parseInline(tokens) : highlightText(text, query);
+        if (!/^https?:\/\//i.test(href)) return label;
+        return `<a href="${escape(href)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+      },
+      heading({ tokens, depth }) {
+        const level = Math.min(6, depth + 2);
+        return `<h${level}>${this.parser.parseInline(tokens)}</h${level}>`;
+      },
+      table(token) {
+        // Retain Marked's table rendering inside its own scroll region.
+        return `<div class="prose-table">${Renderer.prototype.table.call(this, token)}</div>`;
+      },
+      text(token) {
+        if (!query || token.escaped) return false;
+        if (token.tokens) return this.parser.parseInline(token.tokens);
+        return token.text.split(/(&(?:#x[0-9a-f]+|#\d+|[a-z][a-z0-9]+);)/gi)
+          .map((part, index) => index % 2 ? part : highlightText(part, query)).join('');
+      },
+    },
+  });
+  return '<div class="prose">' + markdown.parse(String(text)) + '</div>';
 }
 
 export async function api(path, body) {

@@ -1,13 +1,14 @@
 import Database from 'better-sqlite3';
 import { readFileSync, readdirSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { translate } from '../../assets/journal/messages.js';
 import { config } from '../config.js';
 import { db, DB_PATH, queries } from '../db/index.js';
 import type { Queries } from '../db/queries.js';
 import { MEMORY_MAX_LENGTH } from '../prompts/memory.js';
 import { computeEntryVector, EMBEDDING_MODEL, scoreEntryVector } from '../services/similarity.js';
 import { logInfo, logWarn } from '../utils/logger.js';
-import { createPendingTelegramAuth, createTelegramAuth, type JournalAuth } from './auth.js';
+import { createPendingTelegramAuth, createTelegramAuth, readCookie, type JournalAuth } from './auth.js';
 import { JournalData, type EntryFilter } from './data.js';
 
 const ASSET_DIR = new URL('../../assets/journal/', import.meta.url);
@@ -42,9 +43,28 @@ function entryFilter(input: Record<string, unknown>): EntryFilter {
   const from = readDate(input.from, '0001-01-01');
   const to = readDate(input.to, '9999-12-31');
   const source = input.source ?? 'all';
+  const format = input.format ?? 'all';
+  const moodOp = input.moodOp ?? 'any';
+  const gratitude = input.gratitude ?? 'any';
   if (from > to) throw new HttpError(400, 'The start date must precede the end date.');
   if (source !== 'all' && source !== 'archive' && source !== 'live') throw new HttpError(400, 'Unknown entry source.');
-  return { from, to, source };
+  if (format !== 'all' && format !== 'voice' && format !== 'text') throw new HttpError(400, 'Unknown entry type.');
+  if (moodOp !== 'any' && moodOp !== 'gt' && moodOp !== 'gte' && moodOp !== 'eq' && moodOp !== 'lt' && moodOp !== 'lte') {
+    throw new HttpError(400, 'Unknown mood comparison.');
+  }
+  const rawMood = input.moodValue;
+  const moodValue = moodOp === 'any' ? null :
+    typeof rawMood === 'number' || typeof rawMood === 'string' && /^\d+(?:\.\d+)?$/.test(rawMood) ? Number(rawMood) : NaN;
+  if (moodValue !== null && (!Number.isFinite(moodValue) || moodValue < 0 || moodValue > 10)) {
+    throw new HttpError(400, 'Enter a mood score from 0 to 10.');
+  }
+  if (gratitude !== 'any' && gratitude !== 'with' && gratitude !== 'without') throw new HttpError(400, 'Unknown gratitude filter.');
+  function label(value: unknown) {
+    if (value === undefined) return '';
+    if (typeof value !== 'string' || value.length > 200) throw new HttpError(400, 'Enter a topic or emotion of up to 200 characters.');
+    return value.trim();
+  }
+  return { from, to, source, format, moodOp, moodValue, gratitude, topic: label(input.topic), emotion: label(input.emotion) };
 }
 
 function integer(value: unknown, fallback?: number) {
@@ -117,18 +137,26 @@ function json(response: ServerResponse, value: unknown, status = 200) {
   send(response, status, 'application/json; charset=utf-8', JSON.stringify(value));
 }
 
+function localizePage(template: string, language: string) {
+  const label = (key: string) => translate(language, key).replace(/[&<>"']/g, character =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]!);
+  return template.replace('<html lang="en"', `<html lang="${language}"`)
+    .replace(/(data-i18n="([^"]+)">)[^<]*/g, (_match, tag, key) => tag + label(key))
+    .replace(/aria-label="[^"]+" data-i18n-label="([^"]+)"/g, (_match, key) =>
+      `aria-label="${label(key)}" data-i18n-label="${key}"`);
+}
+
 function loadAssets() {
   const buffers = new Map<string, { type: string; body: Buffer }>();
-  const filenames = ['index.html', 'login.html', 'journal.css', 'controls.css', 'app.js', 'trends.js', 'ui.js', 'controls.js', 'i18n.js', 'login.js', 'insights.js', 'memory.js', 'logo.png'];
+  const filenames = ['journal.css', 'controls.css', 'app.js', 'trends.js', 'ui.js', 'controls.js', 'i18n.js',
+    'messages.js', 'login.js', 'insights.js', 'memory.js', 'filters.js', 'logo.png'];
   const fonts = readdirSync(new URL('fonts/', ASSET_DIR)).filter(file => file.endsWith('.woff2'));
   for (const file of [...filenames, ...fonts.map(font => `fonts/${font}`)]) {
     const extension = file.slice(file.lastIndexOf('.'));
-    const asset = new URL(file, ASSET_DIR);
-    const body = extension === '.html' && config.language === 'ru'
-      ? Buffer.from(readFileSync(asset, 'utf8').replace('<html lang="en"', '<html lang="ru"'))
-      : readFileSync(asset);
+    const body = readFileSync(new URL(file, ASSET_DIR));
     buffers.set(file, { type: TYPES[extension], body });
   }
+  buffers.set('marked.js', { type: TYPES['.js'], body: readFileSync(new URL(import.meta.resolve('marked'))) });
   return buffers;
 }
 
@@ -139,6 +167,10 @@ export function createJournalServer(
   memoryWriter?: Pick<Queries, 'setMemory'>,
 ): Server {
   const assets = loadAssets();
+  const pages = Object.fromEntries(['index', 'login'].map(name => {
+    const template = readFileSync(new URL(name + '.html', ASSET_DIR), 'utf8');
+    return [name, { en: localizePage(template, 'en'), ru: localizePage(template, 'ru') }];
+  }));
   let lastRelated = 0;
 
   async function handle(request: IncomingMessage, response: ServerResponse) {
@@ -170,8 +202,10 @@ export function createJournalServer(
     }
 
     if (method === 'GET' && route === '') {
-      const file = assets.get(session ? 'index.html' : 'login.html')!;
-      send(response, 200, file.type, file.body);
+      const savedLanguage = readCookie(request, 'journal-language');
+      const language = savedLanguage === 'en' || savedLanguage === 'ru' ? savedLanguage : config.language === 'ru' ? 'ru' : 'en';
+      response.setHeader('Vary', 'Cookie');
+      send(response, 200, TYPES['.html'], pages[session ? 'index' : 'login'][language]);
       return;
     }
     if (method === 'GET' && !route.endsWith('.html')) {
@@ -186,6 +220,7 @@ export function createJournalServer(
 
     const params = target.searchParams;
     if (method === 'GET' && route === 'api/overview') return json(response, store.overview());
+    if (method === 'GET' && route === 'api/entry-filters') return json(response, store.filterOptions());
     if (method === 'GET' && route === 'api/activity') {
       const year = integer(params.get('year'));
       if (year < 1_000 || year > 9_999) throw new HttpError(400, 'Invalid year.');
@@ -249,7 +284,7 @@ export function createJournalServer(
 
     if (method === 'POST' && (route === 'api/search' || route === 'api/related')) {
       const body = await smallJson(request);
-      const query = asQuery(body.query);
+      const query = route === 'api/search' && (body.query === '' || body.query === undefined) ? '' : asQuery(body.query);
       const filter = entryFilter(body);
       if (route === 'api/search') return json(response, store.search(filter, query, integer(body.offset, 0)));
       if (!config.keys.openai) throw new HttpError(503, 'Related search is unavailable. Text search still works.');

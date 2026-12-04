@@ -7,8 +7,13 @@ const icons = {
   text: '<path d="M6 4h8l4 4v12H6zM9 12h6m-6 4h6m-1-12v4h4"/>',
   moon: '<path d="M20.9 13.35A9 9 0 1 1 10.65 3.1a7 7 0 0 0 10.25 10.25Z"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4m0-14.2-1.4 1.4M6.3 17.7l-1.4 1.4"/>',
-  sunrise: '<path d="M3 19h18M5 22h14M8 16a4 4 0 0 1 8 0M3 13l1.5 1M21 13l-1.5 1M12 10V3m-3 3 3-3 3 3"/>',
-  sunset: '<path d="M3 19h18M5 22h14M8 16a4 4 0 0 1 8 0M3 13l1.5 1M21 13l-1.5 1M12 3v7m-3-3 3 3 3-3"/>',
+  sunrise: '<path d="M3 17h18M7 21h10M7.5 17a4.5 4.5 0 0 1 9 0ZM12 5v3M5 9l2 2m12-2-2 2"/><path fill="currentColor" stroke="none" d="M9 16a3 3 0 0 1 6 0Z"/>',
+  daylight: '<circle cx="12" cy="12" r="4.3" fill="currentColor" stroke="none"/><path d="M12 2.7v2.1m0 14.4v2.1M2.7 12h2.1m14.4 0h2.1M5.4 5.4l1.5 1.5m10.2 10.2 1.5 1.5m0-13.2-1.5 1.5M6.9 17.1l-1.5 1.5"/>',
+  sunset: '<path d="M3 19h18M6 22h12M13 16H5a4 4 0 0 1 8 0Z" fill="currentColor"/><path d="M17 3.5v6m-3-3h6m-3.1 6.3h.2"/>',
+  midnight: '<path d="M18 16A7.5 7.5 0 1 1 8 6a6.1 6.1 0 0 0 10 10Z" fill="currentColor" stroke="none"/><path d="M17 3v6m-3-3h6m0 6h.1"/>',
+  'mood-low': '<circle cx="12" cy="12" r="8.5"/><path d="M8.8 15.5a3.7 3.7 0 0 1 6.4 0M9 9.5h.1m5.8 0h.1"/>',
+  'mood-mid': '<circle cx="12" cy="12" r="8.5"/><path d="M9.3 14.5h5.4M9 9.5h.1m5.8 0h.1"/>',
+  'mood-high': '<circle cx="12" cy="12" r="8.5"/><path d="M8.8 13.2a3.7 3.7 0 0 0 6.4 0M9 9.5h.1m5.8 0h.1"/>',
   sliders: '<path d="M4 7h6m4 0h6M4 17h10m4 0h2"/><circle cx="12" cy="7" r="2"/><circle cx="16" cy="17" r="2"/>',
   logout: '<path d="M10 5H5v14h5m5-12 5 5-5 5m5-5H9"/>',
   chevron: '<path d="m9 6 6 6-6 6"/>',
@@ -221,21 +226,36 @@ export function bindLanguage(slot, lang, label, onChange) {
 }
 
 export function bindPreferences(trigger, panel) {
+  let motion;
   function show(open) {
+    if (open === (trigger.getAttribute('aria-expanded') === 'true')) return;
     trigger.setAttribute('aria-expanded', String(open));
-    panel.hidden = !open;
+    panel.inert = !open;
+    motion?.cancel();
+    if (open) panel.hidden = false;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      panel.hidden = !open;
+      return;
+    }
+    const closed = { opacity:0, transform:'translateY(-5px) scale(.96)' };
+    const shown = { opacity:1, transform:'translateY(0) scale(1)' };
+    motion = panel.animate(open ? [closed, shown] : [shown, closed], {
+      duration:open ? 190 : 130, easing:'cubic-bezier(.2,.8,.2,1)', fill:'both',
+    });
+    motion.onfinish = () => { if (!open) panel.hidden = true; };
   }
+  const isOpen = () => trigger.getAttribute('aria-expanded') === 'true';
   trigger.innerHTML = icon('sliders');
   panel.querySelector('#signout').insertAdjacentHTML('beforeend', icon('logout'));
-  trigger.addEventListener('click', () => show(panel.hidden));
+  trigger.addEventListener('click', () => show(!isOpen()));
   document.addEventListener('pointerdown', event => {
-    if (!panel.hidden && !panel.contains(event.target) && !trigger.contains(event.target)) show(false);
+    if (isOpen() && !panel.contains(event.target) && !trigger.contains(event.target)) show(false);
   });
   document.addEventListener('focusin', event => {
-    if (!panel.hidden && !panel.contains(event.target) && event.target !== trigger) show(false);
+    if (isOpen() && !panel.contains(event.target) && event.target !== trigger) show(false);
   });
   document.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || event.defaultPrevented || panel.hidden) return;
+    if (event.key !== 'Escape' || event.defaultPrevented || !isOpen()) return;
     show(false);
     trigger.focus();
   });

@@ -67,6 +67,7 @@
   position: absolute; top: calc(100% + 8px); right: 0; width: 212px; padding: 5px;
   background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
   box-shadow: 0 12px 30px var(--segment-shadow), 0 2px 6px var(--shadow);
+  transform-origin:top right;
 }
 .preferences-row {
   display: flex; width: 100%; min-height: 40px; align-items: center; justify-content: space-between;

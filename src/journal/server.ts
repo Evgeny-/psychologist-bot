@@ -232,7 +232,7 @@ export function createJournalServer(
       const month = vocabularyMonth(params.get('month'));
       const language = params.get('language') ?? 'auto';
       if (language !== 'auto' && language !== 'ru' && language !== 'en') throw new HttpError(400, 'Choose Russian or English.');
-      return json(response, store.vocabulary.summary(month, language, config.language === 'en' ? 'en' : 'ru'));
+      return json(response, await store.vocabulary.summary(month, language, config.language === 'en' ? 'en' : 'ru'));
     }
     if (method === 'POST' && route === 'api/vocabulary/term') {
       const { month, language, kind, key } = await smallJson(request);
@@ -240,7 +240,7 @@ export function createJournalServer(
       if ((kind !== 'word' && kind !== 'marker') || typeof key !== 'string' || !/^[a-zа-яё][a-zа-яё' -]{0,59}$/i.test(key)) {
         throw new HttpError(400, 'Choose a word or expression.');
       }
-      const detail = store.vocabulary.detail(vocabularyMonth(month), language, kind, key);
+      const detail = await store.vocabulary.detail(vocabularyMonth(month), language, kind, key);
       if (!detail) throw new HttpError(404, 'Word or expression not found.');
       return json(response, detail);
     }

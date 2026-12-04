@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { setImmediate } from 'node:timers/promises';
 import { gunzipSync } from 'node:zlib';
 import type Database from 'better-sqlite3';
 import { wordForm, wordKey, wordLanguage, type VocabularyLanguage } from './words.js';
@@ -26,6 +27,15 @@ const markers: Record<VocabularyLanguage, string[]> = {
   en: ['um', 'uh', 'erm', 'well', 'like', 'you know', 'i mean', 'kind of', 'sort of', 'basically', 'actually', 'literally'],
 };
 const markerWords = { ru: new Set(markers.ru), en: new Set(markers.en) };
+function markerLengths(phrases: string[]) {
+  const starts = new Map<string, number>();
+  for (const phrase of phrases) {
+    const [first, ...rest] = phrase.split(' ');
+    starts.set(first, Math.max(starts.get(first) ?? 0, rest.length));
+  }
+  return starts;
+}
+const markerStarts = { ru: markerLengths(markers.ru), en: markerLengths(markers.en) };
 
 function referenceFor(language: VocabularyLanguage) {
   const cached = references.get(language);
@@ -53,7 +63,7 @@ function languageBalance(tokens: Token[]) {
 }
 
 function sentences(body: string): Sentence[] {
-  const text = body.normalize('NFC').replace(/https?:\/\/[^\s]+|[\w.+-]+@[\w.-]+\.[a-z]{2,}/giu, ' ');
+  const text = body.normalize('NFC').replace(/https?:\/\/[^\s]+|[\w.+-]{1,64}@[\w.-]{1,253}\.[a-z]{2,}/giu, ' ');
   const pieces = [...sentenceBoundaries.segment(text)].map(({ segment }) => {
     const tokens = [...segment.matchAll(READABLE)].map(match => {
       const form = wordForm(match[0]);
@@ -74,8 +84,10 @@ function walkMarkers(sentence: Sentence, visit: (key: string, first: Token, last
     const first = tokens[index];
     if (first.language !== language) continue;
     let key = first.form;
+    const remaining = markerStarts[language].get(key);
+    if (remaining === undefined) continue;
     if (markerWords[language].has(key)) visit(key, first, first);
-    for (let end = index + 1; end < Math.min(index + 3, tokens.length); end++) {
+    for (let end = index + 1; end <= index + remaining && end < tokens.length; end++) {
       const token = tokens[end];
       if (token.language !== language || !/^\s+$/.test(text.slice(tokens[end - 1].end, token.start))) break;
       key += ' ' + token.form;
@@ -125,7 +137,8 @@ function strength(found: number, expected: number, total: number) {
 }
 
 export class Vocabulary {
-  private months = new Map<string, Record<VocabularyLanguage, Sample>>();
+  private months = new Map<string, Promise<Record<VocabularyLanguage, Sample>>>();
+  private stems = { ru: new Map<string, string>(), en: new Map<string, string>() };
   private seenVersion?: number;
   private readMonth: Database.Statement<[string, string], EntryText>;
 
@@ -147,15 +160,40 @@ export class Vocabulary {
       this.months.set(month, previous);
       return previous;
     }
+    const pending = this.countMonth(month).catch(error => {
+      if (this.months.get(month) === pending) this.months.delete(month);
+      throw error;
+    });
+    this.months.set(month, pending);
+    if (this.months.size > 18) this.months.delete(this.months.keys().next().value!);
+    return pending;
+  }
+
+  private stem(form: string, language: VocabularyLanguage) {
+    const cache = this.stems[language];
+    const cached = cache.get(form);
+    if (cached !== undefined) return cached;
+    const stem = wordKey(form, language);
+    if (cache.size < 60_000) cache.set(form, stem);
+    return stem;
+  }
+
+  private async countMonth(month: string) {
     const samples = { ru: emptySample(), en: emptySample() };
-    for (const entry of this.readMonth.iterate(month + '-01', shiftVocabularyMonth(month, 1) + '-01')) {
+    const entries = this.readMonth.all(month + '-01', shiftVocabularyMonth(month, 1) + '-01');
+    let deadline = performance.now() + 10;
+    for (const entry of entries) {
+      if (performance.now() >= deadline) {
+        await setImmediate();
+        deadline = performance.now() + 10;
+      }
       const used = new Set<VocabularyLanguage>();
       for (const sentence of sentences(entry.text)) {
         const { language, tokens } = sentence;
         const sample = samples[language];
         for (const token of tokens) {
           if (token.language !== language) continue;
-          const key = wordKey(token.form, language);
+          const key = this.stem(token.form, language);
           if (!key) continue;
           addHit(sample.words, key, token.form, entry.date);
           used.add(language);
@@ -175,13 +213,11 @@ export class Vocabulary {
         }
       }
     }
-    this.months.set(month, samples);
-    if (this.months.size > 18) this.months.delete(this.months.keys().next().value!);
     return samples;
   }
 
-  summary(month: string, requested: VocabularyLanguage | 'auto', fallback: VocabularyLanguage) {
-    const samples = this.samples(month);
+  async summary(month: string, requested: VocabularyLanguage | 'auto', fallback: VocabularyLanguage) {
+    const samples = await this.samples(month);
     const language = requested !== 'auto' ? requested :
       samples.ru.total === samples.en.total ? fallback : samples.ru.total > samples.en.total ? 'ru' : 'en';
     const sample = samples[language];
@@ -209,9 +245,9 @@ export class Vocabulary {
     };
   }
 
-  detail(month: string, language: VocabularyLanguage, kind: WordKind, key: string) {
+  async detail(month: string, language: VocabularyLanguage, kind: WordKind, key: string) {
     const reference = referenceFor(language);
-    const sample = this.samples(month)[language];
+    const sample = (await this.samples(month))[language];
     if (kind === 'marker' ? !markerWords[language].has(key) : !sample.words.has(key) && !reference.words.has(key)) return null;
     const selected = frequency(sample, reference, key, kind);
     const first = this.db.prepare('SELECT MIN(date) AS date FROM entries').get() as { date: string | null };
@@ -219,18 +255,24 @@ export class Vocabulary {
     const history = [];
     for (let item = shiftVocabularyMonth(month, -11); item <= month; item = shiftVocabularyMonth(item, 1)) {
       if (item < firstMonth) continue;
-      const previous = this.samples(item)[language];
+      const previous = (await this.samples(item))[language];
       const count = (kind === 'word' ? previous.words : previous.markers).get(key)?.count ?? 0;
       history.push({ month: item, count, words: previous.total, rate: previous.total ? 1000 * count / previous.total : null });
     }
     const forms = kind === 'word' ? orderedForms(sample.words.get(key)).slice(0, 6).map(([form, count]) => ({ form, count })) : [];
-    const examples = selected.count ? this.examples(month, language, kind, key) : [];
+    const examples = selected.count ? await this.examples(month, language, kind, key) : [];
     return { ...selected, forms, history, examples };
   }
 
-  private examples(month: string, language: VocabularyLanguage, kind: WordKind, key: string) {
+  private async examples(month: string, language: VocabularyLanguage, kind: WordKind, key: string) {
     const days = new Map<string, { date: string; before: string; match: string; after: string }>();
-    for (const entry of this.readMonth.iterate(month + '-01', shiftVocabularyMonth(month, 1) + '-01')) {
+    const entries = this.readMonth.all(month + '-01', shiftVocabularyMonth(month, 1) + '-01');
+    let deadline = performance.now() + 10;
+    for (const entry of entries) {
+      if (performance.now() >= deadline) {
+        await setImmediate();
+        deadline = performance.now() + 10;
+      }
       for (const sentence of sentences(entry.text)) {
         if (sentence.language !== language) continue;
         let found: [Token, Token] | undefined;
@@ -238,7 +280,7 @@ export class Vocabulary {
           if (marker === key) found ??= [first, last];
         });
         else {
-          const hit = sentence.tokens.find(token => token.language === language && wordKey(token.form, language) === key);
+          const hit = sentence.tokens.find(token => token.language === language && this.stem(token.form, language) === key);
           if (hit) found = [hit, hit];
         }
         if (!found) continue;

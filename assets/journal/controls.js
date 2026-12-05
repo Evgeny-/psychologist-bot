@@ -20,6 +20,7 @@ const icons = {
   down: '<path d="m6 9 6 6 6-6"/>',
   check: '<path d="m5 12 4 4L19 6"/>',
   back: '<path d="m13 5-7 7 7 7m-7-7h13"/>',
+  calendar: '<rect x="4" y="5.5" width="16" height="14" rx="2.5"/><path d="M4 10h16M8.5 3.5v4m7-4v4"/>',
 };
 
 export function icon(name) {

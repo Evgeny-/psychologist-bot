@@ -15,7 +15,7 @@ export function plusDays(date, days) {
 export function fmt(date, options = { day:'numeric', month:'short', year:'numeric' }) {
   const key = locale() + JSON.stringify(options);
   if (!dateFormat.has(key)) dateFormat.set(key, new Intl.DateTimeFormat(locale(), { ...options, timeZone:'UTC' }));
-  return dateFormat.get(key).format(dateFrom(date));
+  return dateFormat.get(key).format(dateFrom(date)).replace(/(\d{4}) г\.$/, '$1');
 }
 
 export function dateSpan(start, end) {

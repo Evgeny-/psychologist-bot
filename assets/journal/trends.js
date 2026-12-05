@@ -137,6 +137,26 @@ function tooltipMarkup(bucket, model, visible) {
   }).join('');
 }
 
+// Axis labels sit on calendar boundaries: Mondays for a month of days, the 1st and 15th for longer
+// daily ranges, and month starts for weekly and monthly points. The year appears in January and at the start.
+function axisTicks({ buckets, group }) {
+  const month = (iso, year) => fmt(iso, year ? { month:'short', year:'numeric' } : { month:'short' });
+  const ticks = [];
+  buckets.forEach((bucket, index) => {
+    const { first, last } = bucket;
+    if (group === 'day') {
+      const day = first.slice(8);
+      const show = buckets.length <= 45 ? dateFrom(first).getUTCDay() === 1 : day === '01' || day === '15';
+      if (show) ticks.push({ index, label:fmt(first, { day:'numeric', month:'short' }) });
+      return;
+    }
+    const start = group === 'month' ? first.slice(0, 8) + '01' : first.slice(8) === '01' ? first : last.slice(0, 7) !== first.slice(0, 7) ? last.slice(0, 8) + '01' : null;
+    if (!start) return;
+    ticks.push({ index, label:month(start, start.slice(5, 7) === '01' || !ticks.length) });
+  });
+  return ticks;
+}
+
 function trace(ctx, points) {
   ctx.beginPath();
   ctx.moveTo(points[0].x, points[0].y);
@@ -250,13 +270,20 @@ function drawChart(canvas, model, cursor) {
     }
   }
 
-  const ticks = Math.min(buckets.length, w < 480 ? 4 : 7);
   ctx.fillStyle = colorOf('muted');
-  for (let i = 0; i < ticks; i++) {
-    const index = Math.round(i * (buckets.length - 1) / Math.max(ticks - 1, 1));
-    ctx.textAlign = ticks === 1 ? 'center' : i === ticks - 1 ? 'right' : i === 0 ? 'left' : 'center';
-    ctx.fillText(fmt(buckets[index].first,
-      group === 'month' ? { month:'short', year:'2-digit' } : { day:'numeric', month:'short' }), x(index), h - 9);
+  ctx.strokeStyle = colorOf('chart-grid');
+  ctx.textAlign = 'center';
+  let lastEdge = -Infinity;
+  for (const tick of axisTicks(model)) {
+    const width = ctx.measureText(tick.label).width;
+    const center = Math.max(left + width / 2, Math.min(right - width / 2, x(tick.index)));
+    if (center - width / 2 < lastEdge + 14) continue;
+    lastEdge = center + width / 2;
+    ctx.beginPath();
+    ctx.moveTo(x(tick.index), bottom);
+    ctx.lineTo(x(tick.index), bottom + 4);
+    ctx.stroke();
+    ctx.fillText(tick.label, center, h - 9);
   }
   const tooltip = canvas.parentElement.querySelector('.chart-tooltip');
   tooltip.hidden = cursor === null;
@@ -370,8 +397,7 @@ export function renderTrends(region, overview) {
           <p id="chart-instructions" class="visually-hidden">${t('Hover or tap for scores. Use arrow keys to inspect dates. Press Escape to close.')}</p>
           <div class="chart-plot"><canvas tabindex="0" role="img" aria-label="${t('{title} chart', {title})}" aria-describedby="chart-instructions"></canvas>
             <div class="chart-tooltip" hidden></div></div>
-          <div class="trend-footer"><p class="chart-hint">${t('Hover or tap a date to see scores.')}</p>
-            ${trendInView ? `<span class="average-key">${t('{days}-day moving average', {days:model.span})}</span>` : ''}</div>
+          ${trendInView ? `<div class="trend-footer"><span class="average-key">${t('{days}-day moving average', {days:model.span})}</span></div>` : ''}
           ` : `<p class="chart-empty">${t('No scores in this period.')}</p>`}
       </section>
       ${valueTable(model)}<p class="visually-hidden" id="chart-announcement" role="status"></p>`;

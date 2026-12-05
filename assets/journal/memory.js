@@ -4,6 +4,11 @@ import { api, enter, escape, fmt, formatted, pageTitle, timeStamp } from './ui.j
 
 let draft;
 
+// The bot writes section markers like "== ПАТТЕРНЫ ==". Show them as headings when reading.
+function sectionHeadings(text) {
+  return text.replace(/^==\s*(.+?)\s*==\s*$/gm, (_match, title) => '## ' + title.charAt(0) + title.slice(1).toLocaleLowerCase());
+}
+
 export async function renderMemory(region, openDailySummaries) {
   region.innerHTML = pageTitle(t('Memory')) + `
     <p class="status-text" role="status">${t('Loading memory…')}</p>`;
@@ -46,7 +51,7 @@ export async function renderMemory(region, openDailySummaries) {
     });
     const { longTerm, history } = state;
     body.innerHTML = `${longTerm.updatedAt ? `<p class="meta">${escape(t('Updated {date}', {date:timeStamp(longTerm.updatedAt)}))}</p>` : ''}
-      ${longTerm.content ? formatted(longTerm.content) : `<p class="status-text">${t('Long-term memory is empty.')}</p>`}
+      ${longTerm.content ? formatted(sectionHeadings(longTerm.content)) : `<p class="status-text">${t('Long-term memory is empty.')}</p>`}
       ${history.length ? `<details class="memory-history"><summary>${t('Version history')}</summary>
         <ul>${history.map(version => `<li><button class="quiet-button" type="button" data-revision="${version.revision}">
           ${escape(t('Edit version from {date}', {date:timeStamp(version.updatedAt)}))}</button></li>`).join('')}</ul></details>` : ''}`;

@@ -1,6 +1,11 @@
 import { currentLanguage, t } from './i18n.js';
 import { escape } from './ui.js';
 
+function chips(label, values) {
+  if (!values.length) return '';
+  return `<div><dt>${t(label)}</dt><dd><ul class="chip-list">${values.map(value => `<li>${escape(value)}</li>`).join('')}</ul></dd></div>`;
+}
+
 function row(label, values) {
   if (!values.length) return '';
   const body = values.length === 1 ? escape(values[0]) :
@@ -17,9 +22,9 @@ export function extractedDetails(details) {
   const sentimentLabel = { positive:'Positive', negative:'Negative', neutral:'Neutral' }[sentiment];
   const fields = [
     row('Sentiment', sentimentLabel ? [t(sentimentLabel)] : []),
-    row('Emotions', emotions), row('Triggers', triggers), row('Wins', wins),
-    row('Gratitude', gratitudeValues), row('Topics', topics), row('Next steps', actions),
-    row('Recurring themes', recurringThemes.map(theme => theme[currentLanguage()])),
+    chips('Emotions', emotions), row('Triggers', triggers), row('Wins', wins),
+    row('Gratitude', gratitudeValues), chips('Topics', topics), row('Next steps', actions),
+    chips('Recurring themes', recurringThemes.map(theme => theme[currentLanguage()])),
     row('Closing question', question ? [question] : []),
   ].join('');
   const patterns = distortions.map(item => `<div class="detail-note">

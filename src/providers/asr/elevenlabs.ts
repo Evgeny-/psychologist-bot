@@ -1,8 +1,8 @@
 import type { ASRProvider } from './index.js';
 import { withRetry } from '../../utils/retry.js';
 
-// $0.40/hour = $0.00667/min for scribe_v2
-const ELEVENLABS_COST_PER_MINUTE = 0.00667;
+// Standard file transcription pricing on self-serve and Business plans.
+const ELEVENLABS_COST_PER_MINUTE = 0.20 / 60;
 
 export class ElevenLabsASR implements ASRProvider {
   readonly costPerMinute = ELEVENLABS_COST_PER_MINUTE;
@@ -21,10 +21,8 @@ export class ElevenLabsASR implements ASRProvider {
     // like "(laughter)" or "(footsteps)" that would confuse the diary LLM.
     // See https://elevenlabs.io/docs/api-reference/speech-to-text/convert
     formData.append('tag_audio_events', 'false');
-    // Strip filler words ("hmm", "a-a-a"), false starts and other non-speech
-    // sounds. Only supported by scribe_v2; sending it to scribe_v1 would be
-    // rejected, so gate on the configured model.
-    if (this.model === 'scribe_v2') {
+    // Strip filler words and false starts on the supported Scribe models.
+    if (this.model === 'scribe_v2' || this.model === 'scribe_v3') {
       formData.append('no_verbatim', 'true');
     }
 

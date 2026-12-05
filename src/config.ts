@@ -32,12 +32,12 @@ export const config = {
   asr: {
     provider: (process.env.ASR_PROVIDER || 'elevenlabs') as ASRProviderType,
     openaiModel: process.env.OPENAI_ASR_MODEL || 'gpt-4o-transcribe',
-    elevenlabsModel: process.env.ELEVENLABS_ASR_MODEL || 'scribe_v2',
+    elevenlabsModel: process.env.ELEVENLABS_ASR_MODEL || 'scribe_v3',
   },
 
   llm: {
     provider: (process.env.LLM_PROVIDER || 'claude') as LLMProviderType,
-    openaiModel: process.env.OPENAI_LLM_MODEL || 'gpt-5.4-mini',
+    openaiModel: process.env.OPENAI_LLM_MODEL || 'gpt-6.2-sol',
     claudeModel: process.env.CLAUDE_LLM_MODEL || 'claude-sonnet-4-6',
     // How hard the OpenAI reasoning models think per reply (minimal|low|medium|high).
     reasoningEffort: (process.env.LLM_REASONING_EFFORT || 'low') as 'minimal' | 'low' | 'medium' | 'high',

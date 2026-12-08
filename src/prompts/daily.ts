@@ -85,6 +85,7 @@ ${renderOrbitTaxonomy('ru')}
 Метрики — только из ТЕКУЩЕЙ записи. Числа из предыдущих записей за сегодня (они есть в контексте) уже сохранены: не переноси и не пересчитывай их. Если в текущей записи оценок нет — все поля null.
 ВРЕМЯ ЗАПИСИ (см. [Время записи] в контексте): в записи РАНЬШЕ ${EVENING_FROM_HOUR}:00 заполняй metrics только если он назвал число явно. Утром он описывает, что происходит, а не подводит итог прожитому дню, и выведенное из утра число встанет в график рядом с вечерними, которые он ставил осознанно.
 Проходная реплика — не оценка. «Всё нормально себя чувствую», брошенное посреди рассуждений о работе, после чего он идёт дальше, — это связка в речи, а не отчёт о состоянии. Оценка — когда он подводит итог: «день был тяжёлый», «весь день на нервах».
+Слова о части дня или о делах — тоже не оценка. «Работал очень продуктивно», «настроение было хорошее, потому что закончил работу» описывают отрезок, а не день: не превращай их в число. Он обычно сам называет числа в конце записи; если чисел нет и итога дня тоже нет — null. Сомневаешься — null.
 
 Поле "daily_memory_summary": внутренняя краткосрочная память о ДНЕ, не ответ пользователю.
 - 3-6 предложений, до ${DAILY_MEMORY_SUMMARY_MAX_LENGTH} символов; в насыщенный день пиши подробнее, но без воды
@@ -285,6 +286,7 @@ Do NOT guess metrics from context. Not mentioned — null.
 Metrics come ONLY from the CURRENT entry. Numbers from today's earlier entries (they are in the context) are already saved: do not carry them over or recompute them. If the current entry holds no ratings — every field is null.
 ENTRY TIME (see [Entry time] in the context): in an entry BEFORE ${EVENING_FROM_HOUR}:00, fill metrics only if they named a number outright. In the morning they describe what is happening rather than sum up a day they have not lived yet, and a number inferred from the morning would sit on the chart beside evening ones they set deliberately.
 A passing remark is not a rating. "I feel fine", dropped in the middle of talking about work and followed by moving straight on, is a verbal connective, not a report on their state. A rating is when they sum up: "it was a hard day", "on edge all day".
+Words about part of the day or about the work are not a rating either. "I worked very productively", "my mood was good because I finished work" describe a stretch, not the day: do not turn them into a number. They usually name the numbers themselves at the end of an entry; with no numbers and no summing-up of the day — null. When in doubt — null.
 
 The "daily_memory_summary" field: internal short-term memory about the DAY, not a user-facing reply.
 - 3-6 sentences, up to ${DAILY_MEMORY_SUMMARY_MAX_LENGTH} characters; more detail on an eventful day, no filler

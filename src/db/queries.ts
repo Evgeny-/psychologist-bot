@@ -41,6 +41,8 @@ export interface MemoryRevision {
   updatedAt: string | null;
 }
 
+const DAY_METRIC_FIELDS = ['mood', 'anxiety', 'stress', 'productivity', 'routine'] as const;
+
 export interface MetricsRow {
   id: number;
   entry_id: number | null;
@@ -218,21 +220,38 @@ export class Queries {
     routine?: number;
     custom_json?: string;
   }): number {
-    const stmt = this.db.prepare(`
+    // The latest rating of a metric for a day replaces any earlier one for that day, field by field.
+    // Averaging used to blend a number the model inferred from a passing remark (mood 7 at 19:35)
+    // with the one he then named himself (6 at 19:43). Only the metrics present in the new row are
+    // cleared from earlier rows; a row left with no ratings at all is removed.
+    const overridden = DAY_METRIC_FIELDS.filter(key => metrics[key] !== undefined && metrics[key] !== null);
+    const insert = this.db.prepare(`
       INSERT INTO metrics (entry_id, date, mood, anxiety, stress, productivity, routine, custom_json)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `);
-    const result = stmt.run(
-      metrics.entry_id ?? null,
-      metrics.date,
-      metrics.mood ?? null,
-      metrics.anxiety ?? null,
-      metrics.stress ?? null,
-      metrics.productivity ?? null,
-      metrics.routine ?? null,
-      metrics.custom_json ?? null,
-    );
-    return result.lastInsertRowid as number;
+    const run = this.db.transaction(() => {
+      if (overridden.length > 0) {
+        this.db.prepare(
+          `UPDATE metrics SET ${overridden.map(key => `${key} = NULL`).join(', ')} WHERE date = ?`
+        ).run(metrics.date);
+        this.db.prepare(`
+          DELETE FROM metrics WHERE date = ?
+            AND COALESCE(mood, anxiety, stress, productivity, routine) IS NULL
+            AND custom_json IS NULL
+        `).run(metrics.date);
+      }
+      return insert.run(
+        metrics.entry_id ?? null,
+        metrics.date,
+        metrics.mood ?? null,
+        metrics.anxiety ?? null,
+        metrics.stress ?? null,
+        metrics.productivity ?? null,
+        metrics.routine ?? null,
+        metrics.custom_json ?? null,
+      );
+    });
+    return run().lastInsertRowid as number;
   }
 
   insertReport(report: {
